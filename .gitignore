@@ -8,9 +8,6 @@ wandb/
 *.pt
 *.pth
 *.ckpt
-/report/milestone1_report.tex
-instructions.txt
-MILESTONE1_PLAN.md
 
 # Python
 __pycache__/
