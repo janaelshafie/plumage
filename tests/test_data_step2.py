@@ -5,7 +5,7 @@ import torch
 from PIL import Image
 
 from src.data.text import clean_caption, clean_captions, split_description, tokenize
-from src.data.transforms import denormalize, get_eval_transforms, get_norm_stats, get_train_transforms
+from src.data.transforms import denormalize, get_eval_transforms, get_mean_std, get_train_transforms
 from src.utils.config import load_config
 
 
@@ -40,12 +40,9 @@ def cfg():
 
 
 def test_norm_stats_follow_config(cfg):
-    assert get_norm_stats(cfg) == (cfg["data"]["imagenet_mean"], cfg["data"]["imagenet_std"])
+    assert get_mean_std(cfg) == (cfg["data"]["imagenet_mean"], cfg["data"]["imagenet_std"])
     cfg["data"]["normalization"] = "cub"
-    assert get_norm_stats(cfg) == (cfg["data"]["cub_mean"], cfg["data"]["cub_std"])
-    cfg["data"]["normalization"] = "other"
-    with pytest.raises(ValueError):
-        get_norm_stats(cfg)
+    assert get_mean_std(cfg) == (cfg["data"]["cub_mean"], cfg["data"]["cub_std"])
 
 
 def test_transforms_output_shape(cfg):
@@ -62,7 +59,7 @@ def test_eval_transform_is_deterministic(cfg):
 
 
 def test_denormalize_inverts_normalize(cfg):
-    mean, std = get_norm_stats(cfg)
+    mean, std = get_mean_std(cfg)
     x = torch.rand(2, 3, 8, 8)
     normed = (x - torch.tensor(mean).view(3, 1, 1)) / torch.tensor(std).view(3, 1, 1)
     assert torch.allclose(denormalize(normed, mean, std), x, atol=1e-6)

@@ -67,3 +67,15 @@ def load_checkpoint(path, device):
     model.load_state_dict(checkpoint["model_state"])
     model.to(device).eval()
     return model, cfg
+
+
+def load_encoder_from_checkpoint(path, device="cpu"):
+    """Milestone 2: give back only the encoder of a trained Milestone 1 classifier.
+
+    Colorization and captioning reuse the encoder we trained on CUB (the brief asks for
+    one encoder shared by all three tasks); the species layer (fc) is not needed there.
+    Lives here and not in encoders.py because it needs build_model(), and classifier.py
+    already imports encoders.py (importing each other would be a loop).
+    """
+    model, _ = load_checkpoint(path, device)
+    return model.encoder

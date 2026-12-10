@@ -48,5 +48,12 @@ data:
     color_jitter: {brightness: 0.2, contrast: 0.2, saturation: 0.2, hue: 0.02}
     eval_resize: 256         # val/test: resize to 256 then center crop 224
 
+# Captioning (Milestone 2). The vocabulary is built from the train captions only
+# (python -m src.data.captions) and committed, so `predict` works without the dataset.
+captions:
+  vocab_path: configs/vocab.json
+  min_freq: 5     # rarer words (mostly typos, see EDA) become <unk>
+  max_len: 25     # words per caption; the EDA found 95% of captions have 24 words or fewer
+
 tracking:
-  experiment: plumage-milestone1
+  experiment: plumage-milestone2
