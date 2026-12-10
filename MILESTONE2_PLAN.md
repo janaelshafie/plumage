@@ -22,15 +22,15 @@ Step 1 Mohamed ────────┤                                      
 
 | # | Owner | Step | Track | Planned | Status | Finished on |
 |---|-------|------|-------|---------|--------|-------------|
-| 1 | Mohamed | Milestone 2 foundation: data, vocab, generic trainer, CLI registry | Shared | Sat 5 – Sun 6 Dec | 🔵 In progress | |
-| 2 | Habiba | Colorization model and training | A | Mon 7 – Thu 10 Dec | ⬜ Not started | |
+| 1 | Mohamed | Milestone 2 foundation: data, vocab, generic trainer, CLI registry | Shared | Sat 5 – Sun 6 Dec | ✅ Done | Thu 10 Dec |
+| 2 | Habiba | Colorization model and training | A | Mon 7 – Thu 10 Dec | 🔵 In progress | |
 | 3 | Jana | Colorization evaluation, experiments, benchmark, predict | A | Fri 11 – Tue 15 Dec | ⬜ Not started | |
-| 4 | Nouran | Caption decoders and training | B | Mon 7 – Thu 10 Dec | ⬜ Not started | |
+| 4 | Nouran | Caption decoders and training | B | Mon 7 – Thu 10 Dec | 🔵 In progress | |
 | 5 | Abdallah | Caption decoding, evaluation, benchmark, predict | B | Fri 11 – Tue 15 Dec | ⬜ Not started | |
 | 6 | Mohamed | Integration: `demo` command, README, final report, fresh-clone check | Shared | Wed 16 – Thu 17 Dec | ⬜ Not started | |
 | – | Everyone | Demo video, rehearsal, LMS submission | – | Fri 18 Dec | ⬜ Not started | |
 
-**Baton is currently with:** Mohamed (Step 1)
+**Baton is currently with:** Habiba (Step 2, Track A) and Nouran (Step 4, Track B)
 
 ---
 
@@ -71,23 +71,23 @@ These are fixed so the two tracks don't have to coordinate:
 **Goal:** Build everything both tracks need so Habiba and Nouran can start on Monday without touching shared files: the two datasets, the vocabulary, a task-agnostic trainer, an encoder loader and the CLI wiring.
 
 ### Checklist
-- [ ] Add `scikit-image` (Lab conversion, SSIM), `nltk`, `pycocoevalcap` and `transformers` (for the BLIP benchmark in Step 5) to `requirements.txt`.
-- [ ] `src/data/color.py`:
+- [x] Add `scikit-image` (Lab conversion, SSIM), `nltk`, `pycocoevalcap` and `transformers` (for the BLIP benchmark in Step 5) to `requirements.txt`.
+- [x] `src/data/color.py`:
   - `rgb_to_lab(img)` / `lab_to_rgb(L, ab)` helpers.
   - `ColorizationDataset(hf_data, indices, transform)` returning `(L, ab)`: `L` is `[1, H, W]` scaled to `[0, 1]` (L / 100), `ab` is `[2, H, W]` scaled to about `[-1, 1]` (ab / 128).
   - Geometric-only transforms (`get_color_transforms(cfg, train)`).
-- [ ] `src/data/captions.py`:
+- [x] `src/data/captions.py`:
   - `Vocabulary` with `build(captions, min_freq)`, `encode(caption) -> ids`, `decode(ids) -> text`, `save(path)` / `load(path)`. Special tokens `<pad>=0, <bos>, <eos>, <unk>`.
   - Build it from the train split and commit `configs/vocab.json`. Pick `max_len` from the caption length plot in the EDA (e.g. the 95th percentile) and put it in the config.
   - `CaptionDataset(hf_data, indices, transform, vocab, mode)`: in `train` mode return `(image, one random caption out of 10)` so each epoch sees different captions; in `eval` mode return `(image, all reference captions)`.
   - `collate_captions(batch)` that pads to the longest caption in the batch.
-- [ ] `load_encoder_from_checkpoint(path)` in `src/models/encoders.py`: rebuilds a Milestone 1 classifier with `build_model(checkpoint["config"])`, loads the weights, and returns just the encoder. Both tracks use it.
-- [ ] Make `train_model()` task-agnostic: it receives a task object (Strategy pattern) with `compute_loss(model, batch)` and `val_metrics(model, loader)`, plus the config key to monitor for early stopping. Move today's classification logic into a `ClassificationTask` so classification behaves exactly as before.
-- [ ] CLI: a task registry (dict from task name to its build/train/predict functions) so Steps 2–5 only add functions and never edit the `if/else` in `cli.py`. Add `--task captioning` alias `caption` (the brief's example uses `caption`). Stub `colorization` and `captioning` with "not implemented yet".
-- [ ] `configs/base.yaml`: `tracking.experiment: plumage-milestone2`. Skeleton configs: `configs/color_resnet50_unet.yaml`, `configs/cap_lstm_attention.yaml`.
-- [ ] Tests: one batch from each new dataset has the right shapes; `vocab.decode(vocab.encode(c))` returns `c` for in-vocabulary captions; classification `train` still runs for 1 epoch.
-- [ ] Report notes: Lab color space, vocabulary choices (size, `<unk>` rate, `max_len`) and why.
-- [ ] Update the progress tracker and hand off to **both** Habiba and Nouran.
+- [x] `load_encoder_from_checkpoint(path)` in `src/models/encoders.py`: rebuilds a Milestone 1 classifier with `build_model(checkpoint["config"])`, loads the weights, and returns just the encoder. Both tracks use it.
+- [x] Make `train_model()` task-agnostic: it receives a task object (Strategy pattern) with `compute_loss(model, batch)` and `val_metrics(model, loader)`, plus the config key to monitor for early stopping. Move today's classification logic into a `ClassificationTask` so classification behaves exactly as before.
+- [x] CLI: a task registry (dict from task name to its build/train/predict functions) so Steps 2–5 only add functions and never edit the `if/else` in `cli.py`. Add `--task captioning` alias `caption` (the brief's example uses `caption`). Stub `colorization` and `captioning` with "not implemented yet".
+- [x] `configs/base.yaml`: `tracking.experiment: plumage-milestone2`. Skeleton configs: `configs/color_resnet50_unet.yaml`, `configs/cap_lstm_attention.yaml`.
+- [x] Tests: one batch from each new dataset has the right shapes; `vocab.decode(vocab.encode(c))` returns `c` for in-vocabulary captions; classification `train` still runs for 1 epoch.
+- [x] Report notes: Lab color space, vocabulary choices (size, `<unk>` rate, `max_len`) and why.
+- [x] Update the progress tracker and hand off to **both** Habiba and Nouran.
 
 ### Files
 `requirements.txt`, `src/data/color.py`, `src/data/captions.py`, `src/models/encoders.py`, `src/training/trainer.py`, `src/training/tasks.py`, `src/cli.py`, `configs/base.yaml`, `configs/vocab.json`, `tests/`
@@ -315,8 +315,14 @@ add final report
 > Add one entry when you finish. Keep it short: what's done, where things are, what the next person must know.
 
 ### Mohamed → Habiba and Nouran
-- Date:
+- Date: Thu 10 Dec
 - Notes:
+  - Step 1 finished 4 days late, so Steps 2 and 4 start late too. Say early if your dates need to move.
+  - **Both:** download `cls_resnet50_finetune_best.pt` from the Drive into `outputs/checkpoints/`. `load_encoder_from_checkpoint(path)` (in `src/models/classifier.py`, not `encoders.py`: that would be an import loop) gives back the trained encoder.
+  - **Both:** write your task as a class in `src/training/tasks.py` (copy the shape of `ClassificationTask`: `compute_loss` returns `(loss, sums, n)`; set `monitor` and `mode`), then call `train_model(..., task=YourTask())`. Add your `train` function to `TASKS` in `src/cli.py`; don't edit `main()`. MLflow names are `train/<name>` and `val/<name>` for every key in `sums`.
+  - **Habiba:** `ColorizationDataset` and `get_color_transforms` are in `src/data/color.py`; `lab_to_rgb(L, ab)` turns a prediction back into an image. Starter config: `configs/color_resnet50_unet.yaml`.
+  - **Nouran:** `Vocabulary`, `CaptionDataset` and `collate_captions` (use it as the DataLoader's `collate_fn`) are in `src/data/captions.py`; `configs/vocab.json` has 1,191 words, `<pad>` is 0. `max_len` 25 is in `base.yaml`. Starter config: `configs/cap_lstm_attention.yaml`.
+  - Run `python -m pytest` before your PR: 35 tests, all must pass. Details and vocabulary numbers are in `docs/report_notes.md` (Milestone 2, Step 1).
 
 ### Habiba → Jana
 - Date:

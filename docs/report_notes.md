@@ -192,3 +192,52 @@ We trained the best setting (random search, 79.7%) for the full 20 epochs. It go
 - Building ResNet-50 to load our checkpoint downloaded the ImageNet weights first (~100 MB) and then threw them away, and `predict` failed without internet. Fixed with `pretrained=False` when loading a checkpoint.
 - The species list in the dataset is **not in alphabetical order** (label 199 is Common Yellowthroat), so `class_names.json` is saved in label order and must never be sorted.
 - Grad-CAM maps are only 7×7 before resizing, so they show regions, not fine details like an eye ring.
+
+---
+
+## Milestone 2
+
+### Step 1 — Foundation: data, vocabulary, task-agnostic trainer, CLI registry (Mohamed)
+
+**What I did**
+- `src/data/color.py`: `rgb_to_lab` / `lab_to_rgb` (with `scikit-image`) and `ColorizationDataset`, which gives `(L, ab)`: `L` is `[1, 224, 224]` scaled to [0, 1] (L / 100), `ab` is `[2, 224, 224]` scaled to about [-1, 1] (ab / 128). `get_color_transforms` only does geometric changes: random crop and horizontal flip for train, resize 256 + center crop 224 for val/test.
+- `src/data/captions.py`: `Vocabulary` (`build`, `encode`, `decode`, `save`, `load`) with the special tokens `<pad>=0, <bos>=1, <eos>=2, <unk>=3`; `CaptionDataset`, which in `train` mode gives the image and one random caption out of the 10 as ids, and in `eval` mode the image and all reference captions as text; `collate_captions`, which pads the captions of a batch to the longest one. Images use the Milestone 1 transforms.
+- `configs/vocab.json`: the vocabulary, built with `python -m src.data.captions` from the train captions only and committed. New `captions:` section in `base.yaml` (`vocab_path`, `min_freq: 5`, `max_len: 25`).
+- `load_encoder_from_checkpoint(path)` in `src/models/classifier.py`: rebuilds a Milestone 1 classifier from its checkpoint and returns only its encoder. Tested on `cls_resnet50_finetune_best.pt`: it gives a 2048×7×7 feature map (49 regions for captioning).
+- Task-agnostic trainer: `train_model(..., task)`. What differs per task is in a `Task` class in `src/training/tasks.py` (Strategy pattern): `compute_loss` (loss and the numbers to log for one batch), `extra_val_metrics` (scores that need the whole val set, e.g. BLEU later), and `monitor` / `mode` (which val number picks the best model, and whether higher or lower is better). The Milestone 1 code became `ClassificationTask`. `train_one_epoch` and `validate` were almost the same code, so they became one `run_epoch`.
+- CLI task registry: a `TASKS` dict in `src/cli.py` maps each task to its `train` / `tune` / `predict` / `analyze` functions. `--task caption` is a short name for `captioning`. Colorization and captioning print "not implemented yet" until Steps 2–5 add their functions.
+- MLflow experiment is now `plumage-milestone2`. Skeleton configs `color_resnet50_unet.yaml` and `cap_lstm_attention.yaml` point to the Milestone 1 checkpoint.
+- New libraries: `scikit-image`, `nltk`, `pycocoevalcap`, `transformers`.
+- Tests (35 in total, all passing): batch shapes of both datasets, Lab round trip, vocabulary round trip / `<unk>` / cutting / save-load, caption batch padding, loading an encoder from a checkpoint, classification trains for 1 epoch, the CLI alias and the new configs.
+
+**Vocabulary**
+
+| | |
+|---|---|
+| Train captions | 53,940 (5,394 images × 10) |
+| Distinct words | 3,881 |
+| Vocabulary (words seen ≥ 5 times + 4 special tokens) | 1,191 |
+| `<unk>` rate, train words | 0.50% |
+| `<unk>` rate, val words | 0.57% |
+| Train captions cut by `max_len` 25 | 4.0% |
+
+**Why**
+- *Lab color space:* L is exactly the grayscale image, so the model gets it as input and only predicts the two color channels. In RGB it would have to predict all three channels and redraw the brightness it was already given.
+- *Scaling L to [0, 1] and ab to [-1, 1]:* the network trains better on small numbers, and [-1, 1] matches a `tanh` output layer.
+- *No color jitter for colorization:* jitter changes the colors, which are the target.
+- *`min_freq` 5:* the EDA showed that rare words are mostly typos. Dropping them shrinks the vocabulary from 3,881 to 1,191 words (a smaller output layer that is easier to train), and only about 1 word in 200 becomes `<unk>`, on val as well as on train.
+- *Vocabulary from train only:* building it from val or test captions would leak their words into training.
+- *`max_len` 25:* the EDA found 95% of captions have 24 words or fewer; only 4.0% of train captions are cut.
+- *One random caption per image per epoch:* every epoch sees different sentences for the same image, which works like extra data. Eval keeps all 10 references, because BLEU and CIDEr compare against all of them.
+- *Task-agnostic trainer:* without it, colorization and captioning would each copy the training loop and change a few lines, and every fix would have to be made three times. With `task=None` meaning classification, `cli.py` and `tuning.py` did not need changes.
+- *Task registry:* Steps 2–5 add their functions to `TASKS` and never edit `main()`, so the two tracks don't get merge conflicts in the same lines.
+
+**Checks**
+- Classification gives the same results as before the trainer change: 3 epochs of a small scratch model with the old and the new trainer (same seed) gave an identical history and identical weights. The checkpoint now also stores `val_loss` next to `val_acc`.
+- `predict --task classification` with `cls_resnet50_finetune_best.pt` still works (a Black-footed Albatross train image: Black footed Albatross, 99.8%).
+
+**Problems**
+- `tests/test_data_step2.py` failed on `main`: a "simplify" commit renamed `get_norm_stats` to `get_mean_std` and removed its error for an unknown normalization name, but the test was not updated. Fixed the name and removed the part that expected the error.
+- `load_encoder_from_checkpoint` is in `classifier.py`, not `encoders.py` as planned: it needs `build_model`, and `classifier.py` already imports `encoders.py`, so the opposite import would be a loop.
+- The first trainer check wrote test runs into the committed `mlflow.db`. I restored it, and the trainer test now runs in a temporary folder. `mlflow.db` was committed to `main` against the team rule; it should be removed from git and ignored again.
+- The vocabulary counts all 5,394 non-val train images, including the 5 duplicates that are removed from training (50 captions out of 53,940, no visible effect).
