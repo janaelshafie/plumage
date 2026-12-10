@@ -10,3 +10,8 @@ tqdm>=4.66
 pillow>=10.0
 imagehash>=4.3
 pytest>=8.0
+# Milestone 2
+scikit-image>=0.22    # RGB <-> Lab color conversion, SSIM metric (colorization)
+nltk>=3.8             # METEOR metric (captioning)
+pycocoevalcap>=1.2    # BLEU, ROUGE-L, CIDEr, the standard captioning metrics
+transformers>=4.40    # BLIP, the open-source captioner we compare against
