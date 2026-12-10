@@ -1,0 +1,19 @@
+# Captioning (Milestone 2, Step 4): LSTM decoder with soft attention over the 7x7 = 49 image regions.
+# The vocabulary and caption length are in the `captions:` section of base.yaml.
+# Skeleton from Step 1: Step 4 adds the decoder settings.
+base: base.yaml
+
+model:
+  encoder: resnet50
+  # Milestone 1 checkpoint (download it from the team Drive into outputs/checkpoints/).
+  encoder_checkpoint: outputs/checkpoints/cls_resnet50_finetune_best.pt
+  freeze_encoder: true          # the brief requires a frozen encoder for captioning
+  decoder: lstm_attention
+
+train:
+  epochs: 20
+  lr: 0.0001                    # starting values copied from cls_resnet50_finetune.yaml
+  weight_decay: 0.0001
+  early_stopping_patience: 5
+  amp: true
+  checkpoint_dir: outputs/checkpoints

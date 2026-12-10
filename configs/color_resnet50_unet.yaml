@@ -1,0 +1,17 @@
+# Colorization (Milestone 2, Step 2): a U-Net whose encoder is our fine-tuned Milestone 1 ResNet-50.
+# Input: L (the gray image), target: ab (the colors). See src/data/color.py.
+# Skeleton from Step 1: Step 2 adds the decoder and two-stage training settings.
+base: base.yaml
+
+model:
+  encoder: resnet50
+  # Milestone 1 checkpoint (download it from the team Drive into outputs/checkpoints/).
+  encoder_checkpoint: outputs/checkpoints/cls_resnet50_finetune_best.pt
+
+train:
+  epochs: 20
+  lr: 0.0001                    # starting values copied from cls_resnet50_finetune.yaml
+  weight_decay: 0.0001
+  early_stopping_patience: 5
+  amp: true
+  checkpoint_dir: outputs/checkpoints
