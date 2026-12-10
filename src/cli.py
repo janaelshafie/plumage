@@ -5,6 +5,9 @@
     python -m src.cli tune    --task classification --method grid --config configs/cls_resnet50_finetune.yaml
     python -m src.cli predict --task classification --image bird.jpg --checkpoint best.pt --gradcam
     python -m src.cli analyze --task classification --checkpoint scratch.pt --compare resnet50.pt
+
+Each task's commands are listed in TASKS (bottom of the file). Milestone 2 adds
+--task colorization and --task captioning (or its short name: caption).
 """
 
 import argparse
@@ -49,11 +52,7 @@ def eda_command(args, cfg):
         log_folder(out_dir)
 
 
-def train_command(args, cfg):
-    if args.task != "classification":
-        print(f"Training for '{args.task}' is part of Milestone 2.")
-        return
-
+def train_classification(args, cfg):
     train_loader, val_loader, test_loader = build_dataloaders(cfg)
     model = build_model(cfg)
     # Name the run after the config file (e.g. "cls_resnet50_frozen"), so two configs
@@ -84,11 +83,7 @@ def train_command(args, cfg):
         print(f"Test accuracy {results['accuracy']:.3f}, macro F1 {results['macro_f1']:.3f}")
 
 
-def tune_command(args, cfg):
-    if args.task != "classification":
-        print("Tuning is only required for classification (Milestone 1).")
-        return
-
+def tune_classification(args, cfg):
     search = grid_search if args.method == "grid" else random_search
     trials = search(cfg)
 
@@ -109,11 +104,7 @@ def tune_command(args, cfg):
     print(f"Saved to {path}")
 
 
-def predict_command(args, cfg):
-    if args.task != "classification":
-        print(f"Prediction for '{args.task}' is part of Milestone 2.")
-        return
-
+def predict_classification(args, cfg):
     device = get_device()
     # The model and its own config (encoder, normalization) come from the checkpoint.
     model, model_cfg = load_checkpoint(args.checkpoint, device)
@@ -146,13 +137,10 @@ def predict_command(args, cfg):
         print(f"Saved Grad-CAM to {path}")
 
 
-def analyze_command(args, cfg):
+def analyze_classification(args, cfg):
     """Error analysis of one checkpoint on the test set:
     the most confused species pairs, and Grad-CAM on correct and wrong predictions.
     With --compare, the same images are also explained by a second model."""
-    if args.task != "classification":
-        print(f"Analysis for '{args.task}' is part of Milestone 2.")
-        return
 
     device = get_device()
     model, model_cfg = load_checkpoint(args.checkpoint, device)
@@ -250,6 +238,22 @@ def file_stem(path):
     return os.path.splitext(os.path.basename(path))[0]
 
 
+def not_implemented(args, cfg):
+    print(f"'{args.command}' for '{args.task}' is not implemented yet (Milestone 2).")
+
+
+# Task registry: for each task, which function runs each command.
+# Milestone 2 steps only add their functions here; main() below never changes.
+TASKS = {
+    "classification": {"train": train_classification, "tune": tune_classification,
+                       "predict": predict_classification, "analyze": analyze_classification},
+    "colorization": {},   # Step 2 adds "train", Step 3 adds "predict"
+    "captioning": {},     # Step 4 adds "train", Step 5 adds "predict"
+}
+# Short names that mean the same task (the brief's example uses --task caption).
+ALIASES = {"caption": "captioning"}
+
+
 def main():
     parser = argparse.ArgumentParser(prog="python -m src.cli", description="Plumage: CUB-200 bird project")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -262,8 +266,7 @@ def main():
 
     # Arguments every command has
     for sub in [eda, train, tune, predict, analyze]:
-        sub.add_argument("--task", default="classification",
-                         choices=["classification", "colorization", "captioning"])
+        sub.add_argument("--task", default="classification", choices=list(TASKS) + list(ALIASES))
         sub.add_argument("--config", default="configs/base.yaml", help="path to a YAML config")
 
     tune.add_argument("--method", choices=["grid", "random"], default="grid")
@@ -278,9 +281,12 @@ def main():
     cfg = load_config(args.config)
     set_seed(cfg["seed"])
 
-    commands = {"eda": eda_command, "train": train_command, "tune": tune_command,
-                "predict": predict_command, "analyze": analyze_command}
-    commands[args.command](args, cfg)
+    if args.command == "eda":
+        eda_command(args, cfg)
+        return
+    args.task = ALIASES.get(args.task, args.task)   # "caption" -> "captioning"
+    command = TASKS[args.task].get(args.command, not_implemented)
+    command(args, cfg)
 
 
 if __name__ == "__main__":
