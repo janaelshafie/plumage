@@ -8,7 +8,7 @@ from src.data.splits import make_val_split
 from src.data.text import clean_caption, clean_captions
 from src.data.transforms import get_eval_transforms, get_train_transforms
 from src.evaluation.metrics import evaluate, most_confused_pairs
-from src.models.classifier import build_model, load_checkpoint
+from src.models.classifier import build_model, load_checkpoint, load_encoder_from_checkpoint
 from src.utils.config import load_config
 from src.visualization.gradcam import GradCAM
 
@@ -101,3 +101,50 @@ def test_most_confused_pairs_counts_both_directions():
           [0, 2, 6]]    # c: 2 times predicted as b -> b <-> c = 2 mistakes
     pairs = most_confused_pairs(cm, ["a", "b", "c"], k=5)
     assert [(p["species_a"], p["species_b"], p["total"]) for p in pairs] == [("a", "b", 4), ("b", "c", 2)]
+
+
+def test_load_encoder_from_checkpoint(tmp_path):
+    cfg = load_config("configs/cls_scratch.yaml")
+    model = build_model(cfg)
+    path = tmp_path / "model.pt"
+    torch.save({"model_state": model.state_dict(), "config": cfg}, path)
+
+    encoder = load_encoder_from_checkpoint(path)
+    for p_saved, p_loaded in zip(model.encoder.parameters(), encoder.parameters()):
+        assert torch.equal(p_saved, p_loaded)                      # same weights as saved
+    assert encoder(torch.randn(2, 3, 224, 224)).shape == (2, encoder.out_dim)
+
+
+def test_classification_trains_one_epoch(tmp_path, monkeypatch):
+    """The task-agnostic trainer still trains a classifier and saves the best checkpoint."""
+    import mlflow
+    from src.training.trainer import train_model
+
+    cfg = load_config("configs/cls_scratch.yaml")
+    cfg["train"].update(epochs=1, checkpoint_dir=str(tmp_path))
+    model = build_model(cfg)
+    loader = DataLoader(TensorDataset(torch.randn(8, 3, 64, 64), torch.randint(0, 200, (8,))), batch_size=4)
+
+    monkeypatch.chdir(tmp_path)   # MLflow writes its mlflow.db here, not into the repo
+    try:
+        history, path = train_model(model, loader, loader, cfg, "test")
+    finally:
+        mlflow.end_run()
+    assert sorted(history) == ["train_acc", "train_loss", "val_acc", "val_loss"]
+    assert torch.load(path, weights_only=False)["epoch"] == 1
+
+
+def test_cli_registry_and_caption_alias(monkeypatch, capsys):
+    """--task caption means captioning; Milestone 2 tasks say 'not implemented yet' until their step adds them."""
+    from src import cli
+    monkeypatch.setattr("sys.argv", ["cli", "train", "--task", "caption", "--config", "configs/cap_lstm_attention.yaml"])
+    cli.main()
+    assert "'train' for 'captioning' is not implemented yet" in capsys.readouterr().out
+    assert cli.TASKS["classification"]["train"] is cli.train_classification
+
+
+def test_milestone2_configs_load():
+    for name in ["color_resnet50_unet", "cap_lstm_attention"]:
+        cfg = load_config(f"configs/{name}.yaml")
+        assert cfg["tracking"]["experiment"] == "plumage-milestone2"
+        assert cfg["model"]["encoder_checkpoint"].endswith("cls_resnet50_finetune_best.pt")
