@@ -283,12 +283,20 @@ Each decoder level: bilinear upsample ×2, concatenate the skip, then two Conv3�
 - *Two-stage training:* the decoder starts random, so its first gradients are large and noisy. With the encoder frozen first, those gradients can't damage what the encoder learned in Milestone 1. After 5 epochs the decoder is reasonable, and the encoder can adapt to colorization with a 10× lower lr (it only needs small changes).
 - *Same decoder and training for both encoders:* so the ResNet-50 vs scratch comparison measures the encoder, not the decoder size or the training recipe.
 
-**Results** (fill in after the Colab runs)
+**Results** (Colab T4, 20 epochs each, `notebooks/02_colorization_train_colab.ipynb`)
 
-| Model | Best epoch | Val L1 | Test L1 | Training time (T4) | MLflow run |
-|---|---|---|---|---|---|
-| ResNet-50 U-Net | | | | | |
-| Scratch-CNN U-Net | | | | | |
+| Model | Params | Best epoch | Val L1 | Test L1 | Training time (T4) | MLflow run |
+|---|---|---|---|---|---|---|
+| ResNet-50 U-Net | 32.5M | 20 | 0.0625 | 0.0650 | 24 min | `color_resnet50_unet` (1db8e06c) |
+| Scratch-CNN U-Net | 7.9M | 20 | 0.0696 | 0.0724 | 23 min | `color_scratch_unet` (839e701c) |
+
+L1 is on ab scaled to [-1, 1], so a test L1 of 0.065 is an average error of about 8 ab units (out of roughly -128..127) per pixel and channel. The ResNet-50 encoder is better on val and test (about 10% lower L1): the encoder that is better at recognizing species is also better at guessing colors. The two take almost the same time, because the data loading (RGB → Lab on the CPU) is the slow part, not the network.
+
+Checkpoints: [ResNet-50 U-Net](https://drive.google.com/file/d/1zUel7qEtuaiP1T7yN8uCZOfK8GFJbdjW/view?usp=drive_link), [scratch-CNN U-Net](https://drive.google.com/file/d/1dHq0F8usTXhEXbRVWZlNCXggSmD58Iso/view?usp=drive_link).
+
+**What the val predictions look like** (epoch 20, ResNet-50 U-Net)
+- Works: water and sky become blue, the white albatrosses stay white with a slightly warm tone, dark birds stay dark, colors stay inside the bird's outline (the skip connections do their job).
+- Doesn't work: colors are **muted**. Brown albatrosses come out almost grey with a slight brown tint; green grass comes out brown; the pink-orange bill of a Laysan Albatross stays grey. In one image the model paints a blue sky that is grey in the real photo. This is the "safe colors" problem from Zhang et al.: L1 is less greyish than L2, but when a region could be several colors the model still picks something in between. Step 3's colorfulness score will measure how much less colorful our outputs are than the real photos.
 
 Curves: `outputs/figures/curves/<config>.png`. Preview grids: `outputs/figures/colorization/<config>/`.
 
@@ -300,3 +308,6 @@ Curves: `outputs/figures/curves/<config>.png`. Preview grids: `outputs/figures/c
 - The trainer had a single optimizer over all parameters and one learning rate, so two-stage training with a different encoder lr was not possible. Instead of copying the loop, I added optional arguments to `train_model` and call it once per stage.
 - Stage 1 prints `epoch 1/5` and stage 2 continues at `epoch 6/20`, because each stage is one `train_model` call; the epoch numbers in MLflow and the checkpoint are global.
 - `lab2rgb` warns when a predicted Lab color can't be shown on screen and clips it. That is normal for model outputs, so the preview grid hides that warning.
+- Both models had their best val L1 at the **last** epoch (20), so they were still improving and 20 epochs was not enough to converge. We kept 20 to stay inside the time plan; training longer (or a lr schedule with a longer stage 2) is the first thing to try.
+- The colors are muted (see above): the main weakness of a regression loss for colorization.
+- In the first preview grids the epoch title was drawn over the column names; fixed after training.
