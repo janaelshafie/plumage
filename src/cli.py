@@ -22,11 +22,15 @@ import numpy as np
 import torch
 from PIL import Image
 
+from src.data.captions import Vocabulary
 from src.data.cub_dataset import CUBDataset
 from src.data.dataloaders import build_dataloaders
 from src.data.transforms import denormalize, get_eval_transforms, get_mean_std
 from src.evaluation.metrics import evaluate, most_confused_pairs
+from src.models.captioner import build_captioner
 from src.models.classifier import build_model, load_checkpoint
+from src.models.feature_cache import build_caption_loaders
+from src.training.tasks import CaptioningTask
 from src.training.trainer import train_model
 from src.training.tuning import grid_search, random_search
 from src.utils.config import get_device, load_config, set_seed
@@ -238,6 +242,38 @@ def file_stem(path):
     return os.path.splitext(os.path.basename(path))[0]
 
 
+def train_captioning(args, cfg):
+    """Train a caption decoder on cached features of the frozen encoder (computed first if missing)."""
+    if not cfg["model"].get("freeze_encoder", True):
+        raise ValueError("Captioning trains on cached features, so model.freeze_encoder must be true.")
+    run_name = file_stem(args.config)
+    vocab = Vocabulary.load(cfg["captions"]["vocab_path"])
+
+    train_loader, val_loader = build_caption_loaders(cfg, vocab)   # runs the encoder once if the cache is missing
+    model = build_captioner(cfg, len(vocab))
+    n_params = sum(p.numel() for p in model.parameters())
+    print(f"{cfg['model']['decoder']}: {n_params / 1e6:.2f}M parameters, vocabulary {len(vocab)} words, "
+          f"{len(train_loader.dataset)} train images, {len(val_loader.dataset)} val captions")
+
+    train_cfg = cfg["train"]
+    task = CaptioningTask(vocab, cfg["captions"]["max_len"],
+                          label_smoothing=train_cfg.get("label_smoothing", 0.1),
+                          grad_clip=train_cfg.get("grad_clip", 5.0))
+
+    with start_run(cfg, run_name):
+        history, checkpoint_path = train_model(model, train_loader, val_loader, cfg, run_name, task=task)
+
+        # "acc" in the curves is the share of words predicted correctly (teacher forcing).
+        curves_path = os.path.join(cfg["output_dir"], "figures", "curves", run_name + ".png")
+        plot_training_curves(history, curves_path)
+        log_file(curves_path)
+        log_file(checkpoint_path)
+
+        best_loss = min(history["val_loss"])
+        log_metrics({"best_val_loss": best_loss, "best_val_perplexity": float(np.exp(best_loss))})
+        print(f"Best val loss {best_loss:.3f} (perplexity {np.exp(best_loss):.1f}). Checkpoint: {checkpoint_path}")
+
+
 def not_implemented(args, cfg):
     print(f"'{args.command}' for '{args.task}' is not implemented yet (Milestone 2).")
 
@@ -248,7 +284,7 @@ TASKS = {
     "classification": {"train": train_classification, "tune": tune_classification,
                        "predict": predict_classification, "analyze": analyze_classification},
     "colorization": {},   # Step 2 adds "train", Step 3 adds "predict"
-    "captioning": {},     # Step 4 adds "train", Step 5 adds "predict"
+    "captioning": {"train": train_captioning},   # Step 5 adds "predict"
 }
 # Short names that mean the same task (the brief's example uses --task caption).
 ALIASES = {"caption": "captioning"}
