@@ -153,6 +153,13 @@ class ColorizationTask(Task):
         n = len(L)
         return loss, {"loss": loss.item() * n}, n
 
+    def extra_val_metrics(self, model, loader, device):
+        """PSNR on the val set every epoch, so MLflow shows it next to the L1 loss.
+        Only PSNR: SSIM and colorfulness would slow down every epoch (`analyze` computes them)."""
+        from src.evaluation.color_metrics import evaluate_colorizer
+        summary, _ = evaluate_colorizer(model, loader, device, only_psnr=True)
+        return {"psnr": summary["psnr"]}
+
     def on_epoch_end(self, model, epoch, device):
         if self.preview is None or not (epoch == 1 or epoch % self.preview_every == 0):
             return
