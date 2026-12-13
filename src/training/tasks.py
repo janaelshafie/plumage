@@ -39,7 +39,6 @@ class Task:
 
     def before_step(self, model, optimizer, scaler):
         """Called after backward() and before optimizer.step(). Does nothing by default."""
-
     def on_epoch_end(self, model, epoch, device):
         """Called once after every epoch (after validation). Does nothing by default."""
 
