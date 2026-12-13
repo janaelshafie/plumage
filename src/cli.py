@@ -13,6 +13,7 @@ Each task's commands are listed in TASKS (bottom of the file). Milestone 2 adds
 import argparse
 import json
 import os
+import time
 
 import matplotlib
 
@@ -24,7 +25,7 @@ from PIL import Image
 
 from src.data.captions import Vocabulary
 from src.data.cub_dataset import CUBDataset
-from src.data.dataloaders import build_dataloaders
+from src.data.dataloaders import build_color_dataloaders, build_dataloaders
 from src.data.transforms import denormalize, get_eval_transforms, get_mean_std
 from src.evaluation.metrics import evaluate, most_confused_pairs
 from src.models.captioner import build_captioner
@@ -32,6 +33,9 @@ from src.models.classifier import build_model, load_checkpoint
 from src.models.feature_cache import build_caption_loaders
 from src.training.tasks import CaptioningTask
 from src.training.trainer import train_model
+from src.models.colorizer import build_colorizer
+from src.training.tasks import ColorizationTask
+from src.training.trainer import run_epoch, train_model, train_two_stage
 from src.training.tuning import grid_search, random_search
 from src.utils.config import get_device, load_config, set_seed
 from src.utils.tracking import log_file, log_folder, log_metrics, start_run
@@ -85,6 +89,48 @@ def train_classification(args, cfg):
             "test/macro_f1": results["macro_f1"],
         })
         print(f"Test accuracy {results['accuracy']:.3f}, macro F1 {results['macro_f1']:.3f}")
+
+
+def train_colorization(args, cfg):
+    """Milestone 2: train the U-Net colorizer in two stages (see train_two_stage), save the
+    best checkpoint, the curves and a grid of val predictions every few epochs."""
+    train_loader, val_loader, test_loader = build_color_dataloaders(cfg)
+    model = build_colorizer(cfg)
+    run_name = os.path.splitext(os.path.basename(args.config))[0]   # e.g. "color_resnet50_unet"
+
+    # The same val images in every preview grid, so the epochs can be compared.
+    train_cfg = cfg["train"]
+    val_set = val_loader.dataset
+    pairs = [val_set[i] for i in range(min(train_cfg["preview_images"], len(val_set)))]
+    preview = (torch.stack([L for L, _ in pairs]), torch.stack([ab for _, ab in pairs]))
+    preview_dir = os.path.join(cfg["output_dir"], "figures", "colorization", run_name)
+    task = ColorizationTask(preview, preview_dir, train_cfg["preview_every"])
+
+    n_params = sum(p.numel() for p in model.parameters())
+    n_decoder = sum(p.numel() for p in model.decoder_parameters())
+    print(f"{run_name}: {n_params / 1e6:.1f}M parameters ({n_decoder / 1e6:.1f}M in the decoder)")
+
+    with start_run(cfg, run_name):
+        log_metrics({"params/total": n_params, "params/decoder": n_decoder})
+        start = time.time()
+        history, checkpoint_path, unfreeze_epoch = train_two_stage(
+            model, train_loader, val_loader, cfg, run_name, task)
+        log_metrics({"time/train_min": (time.time() - start) / 60})
+
+        curves_path = os.path.join(cfg["output_dir"], "figures", "curves", run_name + ".png")
+        marks = {unfreeze_epoch: "encoder unfrozen"} if unfreeze_epoch else None
+        plot_training_curves(history, curves_path, marks)
+        log_file(curves_path)
+
+        # Best epoch's weights on the test set, once (Step 3 adds PSNR, SSIM, ... and the figures).
+        device = get_device()
+        checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
+        model.load_state_dict(checkpoint["model_state"])
+        test_metrics = run_epoch(model, test_loader, task, device)
+        log_metrics({"test/l1": test_metrics["loss"], "best_epoch": checkpoint["epoch"]})
+        print(f"Best epoch {checkpoint['epoch']}, val L1 {checkpoint['val_loss']:.4f}, "
+              f"test L1 {test_metrics['loss']:.4f}")
+        print(f"Checkpoint: {checkpoint_path}\nPreview grids: {preview_dir}")
 
 
 def tune_classification(args, cfg):
@@ -285,6 +331,8 @@ TASKS = {
                        "predict": predict_classification, "analyze": analyze_classification},
     "colorization": {},   # Step 2 adds "train", Step 3 adds "predict"
     "captioning": {"train": train_captioning},   # Step 5 adds "predict"
+    "colorization": {"train": train_colorization},   # Step 3 adds "predict"
+    "captioning": {},     # Step 4 adds "train", Step 5 adds "predict"
 }
 # Short names that mean the same task (the brief's example uses --task caption).
 ALIASES = {"caption": "captioning"}

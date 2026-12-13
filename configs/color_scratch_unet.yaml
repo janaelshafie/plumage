@@ -1,0 +1,11 @@
+# Colorization with our Milestone 1 CNN trained from scratch as the U-Net encoder.
+# Same decoder and training as color_resnet50_unet.yaml, so only the encoder differs.
+#   python -m src.cli train --task colorization --config configs/color_scratch_unet.yaml
+base: color_resnet50_unet.yaml
+
+data:
+  normalization: cub        # the scratch CNN was trained with the CUB mean/std
+
+model:
+  encoder: scratch_cnn
+  encoder_checkpoint: outputs/checkpoints/scratch_cnn-baseline_best.pt

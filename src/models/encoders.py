@@ -7,6 +7,9 @@ Grad-CAM work with any of them:
     forward(x)           pooled feature vector, shape [B, out_dim]
     out_dim              size of that vector
     get_gradcam_layer()  the last conv layer, for Grad-CAM
+    forward_skips(x)     (Milestone 2) the feature maps at every resolution, from 112x112
+                         down to 7x7, for the U-Net colorizer's skip connections
+    skip_channels        channels of each of those maps, in the same order
 
 To add an encoder (e.g. pretrained ResNet-50 in Step 4), write a class like
 ScratchCNN and add its name to build_encoder() at the bottom.
@@ -48,9 +51,19 @@ class ScratchCNN(nn.Module):
         )
         self.pool = nn.AdaptiveAvgPool2d(1)  # average each 7x7 map into one number
         self.out_dim = 512
+        self.skip_channels = [32, 64, 128, 256, 512]
 
     def forward_features(self, x):
         return self.blocks(x)
+
+    def forward_skips(self, x):
+        """The output of every block: [32x112x112, 64x56x56, 128x28x28, 256x14x14, 512x7x7]
+        for a 224x224 image. The last one is the same as forward_features(x)."""
+        skips = []
+        for block in self.blocks:
+            x = block(x)
+            skips.append(x)
+        return skips
 
     def forward(self, x):
         x = self.forward_features(x)
@@ -82,9 +95,26 @@ class ResNet50Encoder(nn.Module):
         self.backbone = nn.Sequential(*list(resnet.children())[:-2])
         self.pool = nn.AdaptiveAvgPool2d(1)
         self.out_dim = 2048
+        self.skip_channels = [64, 256, 512, 1024, 2048]
 
     def forward_features(self, x):
         return self.backbone(x)
+
+    def forward_skips(self, x):
+        """Feature maps at every resolution, for a 224x224 image:
+            stem   (conv1, bn1, relu)  64 x 112 x 112
+            layer1                    256 x  56 x  56   (after the max pool)
+            layer2                    512 x  28 x  28
+            layer3                   1024 x  14 x  14
+            layer4                   2048 x   7 x   7   (= forward_features(x))
+        """
+        conv1, bn1, relu, maxpool, layer1, layer2, layer3, layer4 = self.backbone
+        stem = relu(bn1(conv1(x)))
+        x1 = layer1(maxpool(stem))
+        x2 = layer2(x1)
+        x3 = layer3(x2)
+        x4 = layer4(x3)
+        return [stem, x1, x2, x3, x4]
 
     def forward(self, x):
         x = self.forward_features(x)

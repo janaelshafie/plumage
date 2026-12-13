@@ -1,17 +1,31 @@
 # Colorization (Milestone 2, Step 2): a U-Net whose encoder is our fine-tuned Milestone 1 ResNet-50.
-# Input: L (the gray image), target: ab (the colors). See src/data/color.py.
-# Skeleton from Step 1: Step 2 adds the decoder and two-stage training settings.
+# Input: L (the gray image), target: ab (the colors). See src/data/color.py and src/models/colorizer.py.
+#   python -m src.cli train --task colorization --config configs/color_resnet50_unet.yaml
 base: base.yaml
+
+data:
+  normalization: imagenet   # how the encoder was trained (checked against its checkpoint)
 
 model:
   encoder: resnet50
   # Milestone 1 checkpoint (download it from the team Drive into outputs/checkpoints/).
   encoder_checkpoint: outputs/checkpoints/cls_resnet50_finetune_best.pt
+  # Output channels of the 5 decoder levels, deepest first (14², 28², 56², 112², 224²).
+  # The same for both encoders, so the ResNet-50 vs scratch comparison is about the encoder.
+  decoder_channels: [256, 128, 64, 32, 16]
 
 train:
-  epochs: 20
-  lr: 0.0001                    # starting values copied from cls_resnet50_finetune.yaml
+  # Two stages (src/cli.py, train_colorization):
+  #   1. freeze_epochs epochs with the encoder frozen: only the new, random decoder learns,
+  #      so its large early gradients can't damage what the encoder learned.
+  #   2. the rest of the epochs with everything learning; the encoder gets lr x encoder_lr_factor.
+  epochs: 20                    # total, both stages together
+  freeze_epochs: 5
+  lr: 0.0003                    # decoder lr (both stages)
+  encoder_lr_factor: 0.1        # encoder lr in stage 2 = 0.00003
   weight_decay: 0.0001
-  early_stopping_patience: 5
+  early_stopping_patience: 5    # per stage
   amp: true
   checkpoint_dir: outputs/checkpoints
+  preview_every: 2              # save a grid of val predictions every 2 epochs (and after epoch 1)
+  preview_images: 8
