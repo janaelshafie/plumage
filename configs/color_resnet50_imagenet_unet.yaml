@@ -1,0 +1,5 @@
+# Experiment (Milestone 2, Step 3): the same as color_resnet50_unet.yaml
+base: color_resnet50_unet.yaml
+
+model:
+  encoder_checkpoint: null   # null -> build_colorizer() builds ResNet-50 with ImageNet weights
