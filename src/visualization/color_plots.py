@@ -29,9 +29,11 @@ def save_color_grid(L, pred_ab, true_ab, path, title=None):
             ax.axis("off")
             if i == 0:
                 ax.set_title(name)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     if title:
         fig.suptitle(title)
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    fig.tight_layout()
+        fig.tight_layout(rect=(0, 0, 1, 1 - 0.12 / n))   # leave room so the title doesn't cover the column names
+    else:
+        fig.tight_layout()
     fig.savefig(path, dpi=100)
     plt.close(fig)
