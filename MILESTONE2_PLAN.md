@@ -23,14 +23,14 @@ Step 1 Mohamed ────────┤                                      
 | # | Owner | Step | Track | Planned | Status | Finished on |
 |---|-------|------|-------|---------|--------|-------------|
 | 1 | Mohamed | Milestone 2 foundation: data, vocab, generic trainer, CLI registry | Shared | Sat 5 – Sun 6 Dec | ✅ Done | Thu 10 Dec |
-| 2 | Habiba | Colorization model and training | A | Mon 7 – Thu 10 Dec | 🔵 In progress | |
-| 3 | Jana | Colorization evaluation, experiments, benchmark, predict | A | Fri 11 – Tue 15 Dec | ⬜ Not started | |
+| 2 | Habiba | Colorization model and training | A | Mon 7 – Thu 10 Dec | ✅ Done | Sun 13 Dec |
+| 3 | Jana | Colorization evaluation, experiments, benchmark, predict | A | Fri 11 – Tue 15 Dec | 🔵 In progress | |
 | 4 | Nouran | Caption decoders and training | B | Mon 7 – Thu 10 Dec | 🔵 In progress | |
 | 5 | Abdallah | Caption decoding, evaluation, benchmark, predict | B | Fri 11 – Tue 15 Dec | ⬜ Not started | |
 | 6 | Mohamed | Integration: `demo` command, README, final report, fresh-clone check | Shared | Wed 16 – Thu 17 Dec | ⬜ Not started | |
 | – | Everyone | Demo video, rehearsal, LMS submission | – | Fri 18 Dec | ⬜ Not started | |
 
-**Baton is currently with:** Habiba (Step 2, Track A) and Nouran (Step 4, Track B)
+**Baton is currently with:** Jana (Step 3, Track A) and Nouran (Step 4, Track B)
 
 ---
 
@@ -325,8 +325,14 @@ add final report
   - Run `python -m pytest` before your PR: 35 tests, all must pass. Details and vocabulary numbers are in `docs/report_notes.md` (Milestone 2, Step 1).
 
 ### Habiba → Jana
-- Date:
+- Date: Sun 13 Dec
 - Notes:
+  - Step 2 finished 3 days late (it started late after Step 1), so Step 3 starts late too.
+  - **Checkpoints** (put them in `outputs/checkpoints/`): [`color_resnet50_unet_best.pt`](https://drive.google.com/file/d/1zUel7qEtuaiP1T7yN8uCZOfK8GFJbdjW/view?usp=drive_link) and [`color_scratch_unet_best.pt`](https://drive.google.com/file/d/1dHq0F8usTXhEXbRVWZlNCXggSmD58Iso/view?usp=drive_link). MLflow runs `color_resnet50_unet` (1db8e06c) and `color_scratch_unet` (839e701c) in `plumage-milestone2`; `mlflow.db` is in `milestone2_colorization/` on my Drive.
+  - Results: test L1 0.0650 (ResNet-50 U-Net) vs 0.0724 (scratch). Both best at epoch 20 (still improving). Colors are muted (browns and greens come out greyish), so the colorfulness score will matter.
+  - `load_colorizer(path, device)` in `src/models/colorizer.py` returns `(model, cfg)` from the colorization checkpoint alone. The model takes `L` `[B, 1, H, W]` in [0, 1] (any size) and returns ab in [-1, 1]; `lab_to_rgb(L, ab)` turns that into an image.
+  - Add PSNR in `ColorizationTask.extra_val_metrics`. `save_color_grid` in `src/visualization/color_plots.py` draws `gray | ours | ground truth`.
+  - ImageNet vs CUB experiment: copy `color_resnet50_unet.yaml` and set `model.encoder_checkpoint: null` (plain ImageNet ResNet-50); everything else stays the same. `notebooks/02_colorization_train_colab.ipynb` trains on Colab (~24 min on a T4).
 
 ### Nouran → Abdallah
 - Date:
