@@ -10,6 +10,7 @@ checkpoints, early stopping, MLflow. What differs per task lives in a small Task
 
 Milestone 2 adds ColorizationTask (Step 2) and CaptioningTask (Step 4) here.
 """
+import os
 
 import numpy as np
 import torch
@@ -18,11 +19,6 @@ import torch.nn.functional as F
 
 from src.data.captions import PAD
 from src.utils.tracking import log_text
-import os
-
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
 
 
 class Task:
@@ -75,20 +71,7 @@ class CaptioningTask(Task):
     Gradients are clipped, which keeps the LSTM from blowing up.
 
     Best model = lowest val loss. The loss and `acc` are per WORD (<pad> not counted); the loss is the
-    plain cross-entropy for train and val, so the two curves can be compared, and exp(loss) is the perplexity.
-class ColorizationTask(Task):
-    """Milestone 2: gray (L) -> color (ab). L1 loss on ab; best model = lowest val L1 ("loss").
-
-    Why L1 and not L2 (mean squared error): a gray feather could be brown, red or blue. When
-    the model is unsure, L2 is smallest for the average of those colors, which is a dull
-    grey-brown (Zhang et al., 2016, section 3). L1 is smallest for the median, which is still
-    a compromise but much less washed out, and it punishes big color errors less, so the model
-    is not pushed as hard toward "safe" grey.
-
-    preview: optional (L, ab) batch of fixed val images. Every `preview_every` epochs (and after
-    epoch 1) the model colorizes them and a gray | ours | ground truth grid is saved to
-    `preview_dir` and to MLflow, to see if colors are coming out during training.
-    """
+    plain cross-entropy for train and val, so the two curves can be compared, and exp(loss) is the perplexity.    """
 
     monitor = "loss"
     mode = "min"
@@ -137,6 +120,25 @@ class ColorizationTask(Task):
         print(text)
         log_text(text, f"sample_captions/epoch_{self.epoch:02d}.txt")
         return {}
+
+
+class ColorizationTask(Task):
+    """Milestone 2: gray (L) -> color (ab). L1 loss on ab; best model = lowest val L1 ("loss").
+
+    Why L1 and not L2 (mean squared error): a gray feather could be brown, red or blue. When
+    the model is unsure, L2 is smallest for the average of those colors, which is a dull
+    grey-brown (Zhang et al., 2016, section 3). L1 is smallest for the median, which is still
+    a compromise but much less washed out, and it punishes big color errors less, so the model
+    is not pushed as hard toward "safe" grey.
+
+    preview: optional (L, ab) batch of fixed val images. Every `preview_every` epochs (and after
+    epoch 1) the model colorizes them and a gray | ours | ground truth grid is saved to
+    `preview_dir` and to MLflow, to see if colors are coming out during training.
+    """
+
+    monitor = "loss"
+    mode = "min"
+
     def __init__(self, preview=None, preview_dir=None, preview_every=2):
         self.preview = preview
         self.preview_dir = preview_dir

@@ -30,11 +30,9 @@ from src.data.transforms import denormalize, get_eval_transforms, get_mean_std
 from src.evaluation.metrics import evaluate, most_confused_pairs
 from src.models.captioner import build_captioner
 from src.models.classifier import build_model, load_checkpoint
-from src.models.feature_cache import build_caption_loaders
-from src.training.tasks import CaptioningTask
-from src.training.trainer import train_model
 from src.models.colorizer import build_colorizer
-from src.training.tasks import ColorizationTask
+from src.models.feature_cache import build_caption_loaders
+from src.training.tasks import CaptioningTask, ColorizationTask
 from src.training.trainer import run_epoch, train_model, train_two_stage
 from src.training.tuning import grid_search, random_search
 from src.utils.config import get_device, load_config, set_seed
@@ -329,10 +327,8 @@ def not_implemented(args, cfg):
 TASKS = {
     "classification": {"train": train_classification, "tune": tune_classification,
                        "predict": predict_classification, "analyze": analyze_classification},
-    "colorization": {},   # Step 2 adds "train", Step 3 adds "predict"
-    "captioning": {"train": train_captioning},   # Step 5 adds "predict"
     "colorization": {"train": train_colorization},   # Step 3 adds "predict"
-    "captioning": {},     # Step 4 adds "train", Step 5 adds "predict"
+    "captioning": {"train": train_captioning},       # Step 5 adds "predict"
 }
 # Short names that mean the same task (the brief's example uses --task caption).
 ALIASES = {"caption": "captioning"}
