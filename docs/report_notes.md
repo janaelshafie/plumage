@@ -31,7 +31,7 @@ All numbers come from `python -m src.cli eda --config configs/base.yaml`. It sav
 | **Duplicates:** pHash (≤ 4 bits different) found 8 candidate pairs, but 3 were just different birds on a plain sky or snow background. We checked again with dHash (≤ 8): real duplicates differ by 0–1 bits, wrong matches by 15–17. In the end: 3 train–train pairs and 2 train–test pairs (Bronzed Cowbird, Prothonotary Warbler). | Removed 5 train images (`data.exclude_train_files`), so train went from 5,394 to 5,389. | The train–test duplicates mean the model would see test images while training, which makes test accuracy too high. Val and test are not changed. |
 | **Color mean/std** of our train images: mean (0.486, 0.501, 0.433), std (0.232, 0.228, 0.267). ImageNet: mean (0.485, 0.456, 0.406), std (0.229, 0.224, 0.225). | Pretrained models use ImageNet values, and the scratch model uses `normalization: cub`. | Pretrained models expect the values they were trained with. Our images are greener and bluer than ImageNet (trees, sky, water). |
 | **Captions:** every image has exactly 10 captions. Captions are 15.3 words on average (median 14, 95% under 24, longest 66). | For Milestone 2, captions can be cut at about 25–30 words. | That covers more than 95% of the captions. |
-| **Caption noise:** about 100 captions have a broken character (`�`) instead of every space (`this��bird��has…`). Other odd characters: `/` 266 times, `;` 247, `&` 196, plus quotes and brackets. | `clean_caption` replaces `�` with a space, `&` with "and" and `/` with a space, lowercases everything, removes other symbols and fixes spaces around punctuation. | Without this, those captions would become one giant "word" each. |
+| **Caption noise:** about 100 captions have a broken character (` `) instead of every space (`this  bird  has…`). Other odd characters: `/` 266 times, `;` 247, `&` 196, plus quotes and brackets. | `clean_caption` replaces ` ` with a space, `&` with "and" and `/` with a space, lowercases everything, removes other symbols and fixes spaces around punctuation. | Without this, those captions would become one giant "word" each. |
 | **Vocabulary:** 6,690 different words before cleaning and 4,076 after. Only 1,243 words appear 5 times or more; the other 2,833 are rare and are mostly typos (`abdomin`, `abdomon`, `aare`, `ablack`). | Rare words are saved in `rare_words.csv`. For Milestone 2 we'll keep words that appear at least 5 times and replace the rest with `<unk>`. | This removes almost all typos without fixing 2,800 words by hand. |
 
 **Augmentation** (`src/data/transforms.py`): random crop, horizontal flip, rotation up to 10°, and small changes in brightness, contrast and saturation (0.2) and hue (0.02). No vertical flips, because birds are never upside down. We kept the hue change very small because color is what separates many species (for example Summer Tanager vs Scarlet Tanager). `augmentation_preview.png` shows 8 examples.
@@ -241,55 +241,6 @@ We trained the best setting (random search, 79.7%) for the full 20 epochs. It go
 - `load_encoder_from_checkpoint` is in `classifier.py`, not `encoders.py` as planned: it needs `build_model`, and `classifier.py` already imports `encoders.py`, so the opposite import would be a loop.
 - The first trainer check wrote test runs into the committed `mlflow.db`. I restored it, and the trainer test now runs in a temporary folder. `mlflow.db` was committed to `main` against the team rule; it should be removed from git and ignored again.
 - The vocabulary counts all 5,394 non-val train images, including the 5 duplicates that are removed from training (50 captions out of 53,940, no visible effect).
-## Step 4 — Caption decoders and training (Nouran)
-
-**What I did**
-- `src/models/feature_cache.py`: the frozen encoder (our fine-tuned ResNet-50) runs once over train / val / test and saves the 7×7 = 49 regions × 2048 features in float16 to `outputs/features/cls_resnet50_finetune_best_<split>.pt`, together with the cleaned captions. `CachedCaptionDataset` reads them (train: one random caption per image per epoch; val: all ~6,000 (image, caption) pairs in a fixed order; eval: all references).
-- `src/models/captioner.py`: two decoders with the same interface, `forward(features, captions_in) -> logits` and `generate(features, max_len) -> (ids, attention)`, plus greedy decoding.
-  - **LSTM with soft attention** (Show, Attend and Tell): attention over the 49 regions at every word, a gated context vector, and an LSTM state started from the mean of the regions. 6.73M parameters.
-  - **Transformer decoder:** 3 layers, 8 heads, d = 512, pre-norm; masked self-attention over the words, cross-attention over the regions, learned word and region position embeddings. 14.92M parameters.
-  - Both start with a linear layer (2048 → 512) + LayerNorm, so another encoder (for example the 512-d scratch CNN) can be plugged in.
-- `CaptioningTask` (`src/training/tasks.py`): teacher forcing, cross-entropy that ignores `<pad>`, label smoothing 0.1, gradient clipping, early stopping on val loss. Five val captions per epoch are saved to MLflow (`sample_captions/`).
-- A small change to the shared trainer: a `before_step` hook (does nothing by default) so a task can clip gradients after `backward()`.
-- `python -m src.cli train --task captioning --config configs/cap_lstm_attention.yaml` (and `cap_transformer.yaml`) caches the features if they are missing, then trains.
-- Tests in `tests/test_captioner.py` (decoder shapes, greedy decoding, no look-ahead in the causal mask, cached dataset, task loss, one training epoch). I also fixed one Milestone 1 test for Windows user folders with a space in the name.
-
-**Settings** (Colab T4, mixed precision, AdamW with a cosine schedule, batch size 64, weight decay 1e-4, label smoothing 0.1)
-
-| | LSTM + attention | Transformer |
-|---|---|---|
-| Learning rate | 4e-4 | 2e-4 |
-| Gradient clip | 5.0 | 1.0 |
-| Dropout | 0.3 | 0.1 |
-| Max epochs / early-stopping patience | 30 / 5 | 30 / 5 |
-| Epochs run | 30 | 30 |
-
-**Why**
-- *Cached features:* the encoder is frozen, so it gives the same features every time. Computing them once makes the decoder epochs fast, which makes 30 epochs of training affordable.
-- *What caching costs:* no image augmentation, since there is one feature map per image from the plain resize + center crop. The encoder was also fine-tuned on the train images, so its train features may be cleaner than val/test features. The decoder still sees a different caption of each image every epoch. In practice the curves show no train/val gap.
-- *Val loss on all 10 captions:* a random caption per epoch would make the val loss jump around.
-- *Plain cross-entropy for the reported loss:* the train and val curves are comparable, and exp(loss) is the perplexity.
-- *Label smoothing 0.1:* the 10 captions of an image use different words, so the model should not be 100% sure about one word.
-- *Pre-norm Transformer and gradient clip 1.0:* more stable without a warm-up schedule.
-- *Shared interface for both decoders:* the evaluation, beam search and `predict` in Step 5 work with either one.
-
-**Results** (validation set; both decoders trained on the frozen ResNet-50 features)
-
-| Decoder | Params | Epochs | Best epoch | Train loss (last epoch) | Best val loss | Val perplexity | Val word accuracy |
-|---|---|---|---|---|---|---|---|
-| LSTM + attention | 6.73M | 30 | 29 | ≈ 1.99 | 1.979 | 7.2 | 54.5% |
-| Transformer | 14.92M | 30 | 30 | ≈ 2.10 | 2.066 | 7.9 | 52.0% |
-
-(Train losses are read from the curves.)
-
-- The LSTM with attention reaches a lower val loss than the Transformer (1.979 vs 2.066) with less than half the parameters. This is one run per decoder, so the 0.09 difference is small and not proof that one architecture is better.
-- Train and val loss end almost equal for both decoders, so there is no overfitting. The train/val gap we expected from caching features of images the encoder was fine-tuned on does not show up.
-- Early stopping did not trigger. The best epochs are the last ones, but both val curves are almost flat after epoch 20, so the cosine schedule (learning rate near zero at the end) and model capacity limit the result more than the number of epochs.
-- Word accuracy is the share of next words predicted correctly under teacher forcing (the real previous words are given). It is not a caption score: BLEU, CIDEr and the other metrics come from Step 5.
-
-![LSTM with attention: training curves](figures/cap_lstm_attention.png)
-![Transformer: training curves](figures/cap_transformer.png)
-
 ### Step 2 — Colorization model and training (Habiba)
 
 **What I did**
@@ -359,3 +310,54 @@ Curves: `outputs/figures/curves/<config>.png`. Preview grids: `outputs/figures/c
 - Both models had their best val L1 at the **last** epoch (20), so they were still improving and 20 epochs was not enough to converge. We kept 20 to stay inside the time plan; training longer (or a lr schedule with a longer stage 2) is the first thing to try.
 - The colors are muted (see above): the main weakness of a regression loss for colorization.
 - In the first preview grids the epoch title was drawn over the column names; fixed after training.
+
+### Step 4 — Caption decoders and training (Nouran)
+
+**What I did**
+- `src/models/feature_cache.py`: the frozen encoder (our fine-tuned ResNet-50) runs once over train / val / test and saves the 7×7 = 49 regions × 2048 features in float16 to `outputs/features/cls_resnet50_finetune_best_<split>.pt`, together with the cleaned captions. `CachedCaptionDataset` reads them (train: one random caption per image per epoch; val: all ~6,000 (image, caption) pairs in a fixed order; eval: all references).
+- `src/models/captioner.py`: two decoders with the same interface, `forward(features, captions_in) -> logits` and `generate(features, max_len) -> (ids, attention)`, plus greedy decoding.
+  - **LSTM with soft attention** (Show, Attend and Tell): attention over the 49 regions at every word, a gated context vector, and an LSTM state started from the mean of the regions. 6.73M parameters.
+  - **Transformer decoder:** 3 layers, 8 heads, d = 512, pre-norm; masked self-attention over the words, cross-attention over the regions, learned word and region position embeddings. 14.92M parameters.
+  - Both start with a linear layer (2048 → 512) + LayerNorm, so another encoder (for example the 512-d scratch CNN) can be plugged in.
+- `CaptioningTask` (`src/training/tasks.py`): teacher forcing, cross-entropy that ignores `<pad>`, label smoothing 0.1, gradient clipping, early stopping on val loss. Five val captions per epoch are saved to MLflow (`sample_captions/`).
+- A small change to the shared trainer: a `before_step` hook (does nothing by default) so a task can clip gradients after `backward()`.
+- `python -m src.cli train --task captioning --config configs/cap_lstm_attention.yaml` (and `cap_transformer.yaml`) caches the features if they are missing, then trains.
+- Tests in `tests/test_captioner.py` (decoder shapes, greedy decoding, no look-ahead in the causal mask, cached dataset, task loss, one training epoch). I also fixed one Milestone 1 test for Windows user folders with a space in the name.
+
+**Settings** (Colab T4, mixed precision, AdamW with a cosine schedule, batch size 64, weight decay 1e-4, label smoothing 0.1)
+
+| | LSTM + attention | Transformer |
+|---|---|---|
+| Learning rate | 4e-4 | 2e-4 |
+| Gradient clip | 5.0 | 1.0 |
+| Dropout | 0.3 | 0.1 |
+| Max epochs / early-stopping patience | 30 / 5 | 30 / 5 |
+| Epochs run | 30 | 30 |
+
+**Why**
+- *Cached features:* the encoder is frozen, so it gives the same features every time. Computing them once makes the decoder epochs fast, which makes 30 epochs of training affordable.
+- *What caching costs:* no image augmentation, since there is one feature map per image from the plain resize + center crop. The encoder was also fine-tuned on the train images, so its train features may be cleaner than val/test features. The decoder still sees a different caption of each image every epoch. In practice the curves show no train/val gap.
+- *Val loss on all 10 captions:* a random caption per epoch would make the val loss jump around.
+- *Plain cross-entropy for the reported loss:* the train and val curves are comparable, and exp(loss) is the perplexity.
+- *Label smoothing 0.1:* the 10 captions of an image use different words, so the model should not be 100% sure about one word.
+- *Pre-norm Transformer and gradient clip 1.0:* more stable without a warm-up schedule.
+- *Shared interface for both decoders:* the evaluation, beam search and `predict` in Step 5 work with either one.
+
+**Results** (validation set; both decoders trained on the frozen ResNet-50 features)
+
+| Decoder | Params | Epochs | Best epoch | Train loss (last epoch) | Best val loss | Val perplexity | Val word accuracy |
+|---|---|---|---|---|---|---|---|
+| LSTM + attention | 6.73M | 30 | 29 | ≈ 1.99 | 1.979 | 7.2 | 54.5% |
+| Transformer | 14.92M | 30 | 30 | ≈ 2.10 | 2.066 | 7.9 | 52.0% |
+
+(Train losses are read from the curves.)
+
+- The LSTM with attention reaches a lower val loss than the Transformer (1.979 vs 2.066) with less than half the parameters. This is one run per decoder, so the 0.09 difference is small and not proof that one architecture is better.
+- Train and val loss end almost equal for both decoders, so there is no overfitting. The train/val gap we expected from caching features of images the encoder was fine-tuned on does not show up.
+- Early stopping did not trigger. The best epochs are the last ones, but both val curves are almost flat after epoch 20, so the cosine schedule (learning rate near zero at the end) and model capacity limit the result more than the number of epochs.
+- Word accuracy is the share of next words predicted correctly under teacher forcing (the real previous words are given). It is not a caption score: BLEU, CIDEr and the other metrics come from Step 5.
+
+![LSTM with attention: training curves](figures/cap_lstm_attention.png)
+![Transformer: training curves](figures/cap_transformer.png)
+
+

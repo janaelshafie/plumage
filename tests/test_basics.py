@@ -126,6 +126,7 @@ def test_classification_trains_one_epoch(tmp_path, monkeypatch):
     loader = DataLoader(TensorDataset(torch.randn(8, 3, 64, 64), torch.randint(0, 200, (8,))), batch_size=4)
 
     monkeypatch.chdir(tmp_path)   # MLflow writes its mlflow.db here, not into the repo
+    mlflow.set_tracking_uri("sqlite:///mlflow.db")   # explicit path: MLflow's default breaks when the Windows user folder has a space
     try:
         history, path = train_model(model, loader, loader, cfg, "test")
     finally:

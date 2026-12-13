@@ -23,22 +23,14 @@ Step 1 Mohamed ────────┤                                      
 | # | Owner | Step | Track | Planned | Status | Finished on |
 |---|-------|------|-------|---------|--------|-------------|
 | 1 | Mohamed | Milestone 2 foundation: data, vocab, generic trainer, CLI registry | Shared | Sat 5 – Sun 6 Dec | ✅ Done | Thu 10 Dec |
-| 2 | Habiba | Colorization model and training | A | Mon 7 – Thu 10 Dec | 🔵 In progress | |
-| 3 | Jana | Colorization evaluation, experiments, benchmark, predict | A | Fri 11 – Tue 15 Dec | ⬜ Not started | |
+| 2 | Habiba | Colorization model and training | A | Mon 7 – Thu 10 Dec | ✅ Done | Sun 13 Dec |
+| 3 | Jana | Colorization evaluation, experiments, benchmark, predict | A | Fri 11 – Tue 15 Dec | 🔵 In progress | |
 | 4 | Nouran | Caption decoders and training | B | Mon 7 – Thu 10 Dec | ✅ Done | Sun 13 Dec |
 | 5 | Abdallah | Caption decoding, evaluation, benchmark, predict | B | Fri 11 – Tue 15 Dec | 🔵 In progress | |
 | 6 | Mohamed | Integration: `demo` command, README, final report, fresh-clone check | Shared | Wed 16 – Thu 17 Dec | ⬜ Not started | |
 | – | Everyone | Demo video, rehearsal, LMS submission | – | Fri 18 Dec | ⬜ Not started | |
 
-**Baton is currently with:** Abdallah (Step 5)
-| 2 | Habiba | Colorization model and training | A | Mon 7 – Thu 10 Dec | ✅ Done | Sun 13 Dec |
-| 3 | Jana | Colorization evaluation, experiments, benchmark, predict | A | Fri 11 – Tue 15 Dec | 🔵 In progress | |
-| 4 | Nouran | Caption decoders and training | B | Mon 7 – Thu 10 Dec | 🔵 In progress | |
-| 5 | Abdallah | Caption decoding, evaluation, benchmark, predict | B | Fri 11 – Tue 15 Dec | ⬜ Not started | |
-| 6 | Mohamed | Integration: `demo` command, README, final report, fresh-clone check | Shared | Wed 16 – Thu 17 Dec | ⬜ Not started | |
-| – | Everyone | Demo video, rehearsal, LMS submission | – | Fri 18 Dec | ⬜ Not started | |
-
-**Baton is currently with:** Jana (Step 3, Track A) and Nouran (Step 4, Track B)
+**Baton is currently with:** Jana (Step 3, Track A) and Abdallah (Step 5, Track B)
 
 ---
 
@@ -207,19 +199,19 @@ add colorization predict command
 **Goal:** Freeze the encoder, cache its features, train two autoregressive decoders, and generate captions with greedy decoding.
 
 ### Checklist
-- [ ] `src/models/feature_cache.py`: run the frozen encoder once over train/val/test and save the spatial features (`forward_features`, 7×7 = 49 regions × 2048 for ResNet-50) to `outputs/features/<encoder>_<split>.pt` in float16. Explain in the notes what we lose by caching (no image augmentation) and why it's acceptable for a frozen encoder.
-- [ ] `src/models/captioner.py`: two decoders with the **same interface** `forward(features, captions_in) -> logits` and `generate(features, max_len)`:
+- [x] `src/models/feature_cache.py`: run the frozen encoder once over train/val/test and save the spatial features (`forward_features`, 7×7 = 49 regions × 2048 for ResNet-50) to `outputs/features/<encoder>_<split>.pt` in float16. Explain in the notes what we lose by caching (no image augmentation) and why it's acceptable for a frozen encoder.
+- [x] `src/models/captioner.py`: two decoders with the **same interface** `forward(features, captions_in) -> logits` and `generate(features, max_len)`:
   - **LSTM with soft attention** (Show, Attend and Tell): at each word, attention weights over the 49 regions. Return the attention weights too (Abdallah will plot them).
   - **Transformer decoder** (e.g. 3 layers, 8 heads, d=512): masked self-attention over the words, cross-attention over the 49 regions, learned positional embeddings.
   - A linear layer that maps 2048-d features to the decoder size, so the encoder can be swapped (e.g. 512-d scratch CNN features).
   - `build_captioner(cfg)` picks the decoder by name.
-- [ ] `CaptioningTask` in `src/training/tasks.py`: teacher forcing (input `<bos> w1 … wn`, target `w1 … wn <eos>`), cross-entropy with `ignore_index=<pad>` and label smoothing 0.1, gradient clipping. Early stopping on val loss.
-- [ ] Greedy decoding in `generate()`: start from `<bos>`, feed back the most likely word, stop at `<eos>` or `max_len`.
-- [ ] Wire up: `python -m src.cli train --task captioning --config configs/cap_lstm_attention.yaml`. It caches features if they are missing, then trains. Log 5 sample val captions per epoch to MLflow as text.
-- [ ] **Train both decoders** (`cap_lstm_attention.yaml`, `cap_transformer.yaml`) on the ResNet-50 features. Upload both checkpoints and `vocab.json` (if changed) to Drive.
+- [x] `CaptioningTask` in `src/training/tasks.py`: teacher forcing (input `<bos> w1 … wn`, target `w1 … wn <eos>`), cross-entropy with `ignore_index=<pad>` and label smoothing 0.1, gradient clipping. Early stopping on val loss.
+- [x] Greedy decoding in `generate()`: start from `<bos>`, feed back the most likely word, stop at `<eos>` or `max_len`.
+- [x] Wire up: `python -m src.cli train --task captioning --config configs/cap_lstm_attention.yaml`. It caches features if they are missing, then trains. Log 5 sample val captions per epoch to MLflow as text.
+- [x] **Train both decoders** (`cap_lstm_attention.yaml`, `cap_transformer.yaml`) on the ResNet-50 features. Upload both checkpoints and `vocab.json` (if changed) to Drive.
 - [ ] Optional (tuning is optional in Milestone 2): a small grid over learning rate × dropout for the better decoder, reusing `src/training/tuning.py`.
-- [ ] Report notes: both architectures (diagram or table), training settings, curves, sample captions, what didn't work.
-- [ ] Update the progress tracker and hand off to Abdallah (checkpoint links + MLflow run names in the PR).
+- [x] Report notes: both architectures (diagram or table), training settings, curves, sample captions, what didn't work.
+- [x] Update the progress tracker and hand off to Abdallah (checkpoint links + MLflow run names in the PR).
 
 ### Files
 `src/models/feature_cache.py`, `src/models/captioner.py`, `src/training/tasks.py`, `src/cli.py`, `configs/cap_lstm_attention.yaml`, `configs/cap_transformer.yaml`
@@ -343,8 +335,14 @@ add final report
   - ImageNet vs CUB experiment: copy `color_resnet50_unet.yaml` and set `model.encoder_checkpoint: null` (plain ImageNet ResNet-50); everything else stays the same. `notebooks/02_colorization_train_colab.ipynb` trains on Colab (~24 min on a T4).
 
 ### Nouran → Abdallah
-- Date:
+- Date: Sun 13 Dec
 - Notes:
+  - Checkpoints (on the Drive): `cap_lstm_attention_best.pt`, `cap_transformer_best.pt`. MLflow runs: `cap_lstm_attention`, `cap_transformer` (experiment `plumage-milestone2`). Each checkpoint holds only the decoder and its config; the encoder is loaded from `model.encoder_checkpoint`.
+  - **Features:** `outputs/features/<encoder checkpoint name>_<train|val|test>.pt` = `{"features": float16 [N, 49, C], "captions": N lists of cleaned captions}`. `python -m src.cli train --task captioning ...` creates them if missing. For the scratch-CNN experiment, set `model.encoder: scratch_cnn` and `model.encoder_checkpoint` to the scratch checkpoint in a new config; features are saved under a different name, so nothing is overwritten.
+  - **Load features for metrics:** `CachedCaptionDataset(load_features(cfg, "test"), vocab, "eval", max_len)` gives `(features [49, C], all reference captions)`; use `collate_captions`. Test features are already cached.
+  - **Decoders:** `build_captioner(cfg)` in `src/models/captioner.py`. Both have `forward(features, captions_in) -> logits` and `generate(features, max_len) -> (ids, attention)`; the LSTM returns attention `[B, L, 49]`, the Transformer returns `None`. `generate(..., method="beam", beam_size=k)` raises `NotImplementedError`: that is yours to add. Call `model.eval()` before `generate`. Decode ids with `vocab.decode(ids)`. `forward(..., return_attention=True)` (LSTM only) also gives the attention during teacher forcing.
+  - **Task:** `CaptioningTask` in `src/training/tasks.py`. Its val loss is the plain cross-entropy per word over all 10 captions of every val image (perplexity = exp(loss)). Add val BLEU-4 in `extra_val_metrics` (it already writes 5 sample captions per epoch to MLflow there). I added a `before_step` hook to `Task` and `run_epoch` for gradient clipping.
+  - Add `predict` for `captioning` to `TASKS` in `src/cli.py`.
 
 ### Jana → Mohamed
 - Date:
