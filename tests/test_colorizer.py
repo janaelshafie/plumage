@@ -91,3 +91,75 @@ def test_build_colorizer_from_milestone1_checkpoint(tmp_path):
     x = torch.rand(1, 1, 64, 64)
     with torch.no_grad():
         assert torch.allclose(loaded(x), model.eval()(x))
+
+
+def test_colorization_task_l1_loss():
+    from src.training.tasks import ColorizationTask
+    model = lambda L: torch.zeros(len(L), 2, 8, 8)   # always predicts gray (ab = 0)
+    ab = torch.full((3, 2, 8, 8), 0.5)
+    loss, sums, n = ColorizationTask().compute_loss(model, (torch.rand(3, 1, 8, 8), ab), "cpu")
+    assert n == 3
+    assert loss.item() == pytest.approx(0.5)
+    assert sums["loss"] == pytest.approx(1.5)
+
+
+def test_two_stage_training(tmp_path, monkeypatch):
+    """Stage 1 trains only the decoder, stage 2 everything; epochs are numbered across stages,
+    there is one checkpoint and one history, and preview grids are saved."""
+    import mlflow
+    from torch.utils.data import DataLoader, TensorDataset
+    from src.models.colorizer import build_colorizer
+    from src.training.tasks import ColorizationTask
+    from src.training.trainer import train_two_stage
+    from src.visualization.curves import plot_training_curves
+
+    cfg = tiny_cfg()
+    cfg["train"].update(epochs=3, freeze_epochs=1, amp=False, checkpoint_dir=str(tmp_path))
+    model = build_colorizer(cfg, load_encoder_weights=False)
+    encoder_before = model.encoder.blocks[0][0].weight.clone()
+    decoder_before = model.head.weight.clone()
+
+    data = TensorDataset(torch.rand(4, 1, 32, 32), torch.rand(4, 2, 32, 32) * 2 - 1)
+    loader = DataLoader(data, batch_size=2)
+    task = ColorizationTask(preview=data[:2], preview_dir=str(tmp_path / "preview"), preview_every=2)
+
+    seen = []   # (epoch, encoder frozen?) as the trainer sees it
+    original_hook = task.on_epoch_end
+    def spy(model, epoch, device):
+        seen.append((epoch, model.freeze_encoder))
+        original_hook(model, epoch, device)
+    task.on_epoch_end = spy
+
+    monkeypatch.chdir(tmp_path)   # MLflow writes its mlflow.db here, not into the repo
+    try:
+        history, path, unfreeze_epoch = train_two_stage(model, loader, loader, cfg, "test", task)
+    finally:
+        mlflow.end_run()
+
+    assert seen == [(1, True), (2, False), (3, False)]
+    assert unfreeze_epoch == 2
+    assert len(history["train_loss"]) == len(history["val_loss"]) == 3
+    model.cpu()
+    assert not torch.equal(model.head.weight, decoder_before)
+    assert not torch.equal(model.encoder.blocks[0][0].weight, encoder_before)   # learned in stage 2
+    checkpoint = torch.load(path, weights_only=False)
+    assert checkpoint["val_loss"] == pytest.approx(min(history["val_loss"]))
+    assert [p.name for p in sorted((tmp_path / "preview").iterdir())] == ["epoch_01.png", "epoch_02.png"]
+
+    plot_training_curves(history, str(tmp_path / "curves.png"), {unfreeze_epoch: "encoder unfrozen"})
+    assert (tmp_path / "curves.png").exists()
+
+
+def test_cli_registers_colorization_train():
+    from src import cli
+    assert cli.TASKS["colorization"]["train"] is cli.train_colorization
+
+
+def test_scratch_config_differs_only_in_encoder():
+    from src.utils.config import load_config
+    resnet = load_config("configs/color_resnet50_unet.yaml")
+    scratch = load_config("configs/color_scratch_unet.yaml")
+    assert scratch["model"]["encoder"] == "scratch_cnn"
+    assert scratch["data"]["normalization"] == "cub"
+    assert scratch["model"]["decoder_channels"] == resnet["model"]["decoder_channels"]
+    assert scratch["train"] == resnet["train"]
