@@ -50,3 +50,7 @@ def log_file(path):
 def log_folder(path):
     """Attach every file in a folder to the current run."""
     mlflow.log_artifacts(path)
+
+def log_text(text, artifact_file):
+    """Save a piece of text to the current run, e.g. log_text(captions, "sample_captions/epoch_03.txt")."""
+    mlflow.log_text(text, artifact_file)

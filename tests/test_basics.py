@@ -135,11 +135,12 @@ def test_classification_trains_one_epoch(tmp_path, monkeypatch):
 
 
 def test_cli_registry_and_caption_alias(monkeypatch, capsys):
-    """--task caption means captioning; Milestone 2 tasks say 'not implemented yet' until their step adds them."""
+    """--task caption means captioning: the command runs the function registered for captioning."""
     from src import cli
+    monkeypatch.setitem(cli.TASKS["captioning"], "train", lambda args, cfg: print("captioning train called"))
     monkeypatch.setattr("sys.argv", ["cli", "train", "--task", "caption", "--config", "configs/cap_lstm_attention.yaml"])
     cli.main()
-    assert "'train' for 'captioning' is not implemented yet" in capsys.readouterr().out
+    assert "captioning train called" in capsys.readouterr().out
     assert cli.TASKS["classification"]["train"] is cli.train_classification
 
 

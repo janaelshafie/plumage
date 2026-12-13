@@ -1,7 +1,11 @@
-# Captioning (Milestone 2, Step 4): LSTM decoder with soft attention over the 7x7 = 49 image regions.
+# Captioning (Milestone 2, Step 4): LSTM decoder with soft attention over the 7x7 = 49 image regions
+# ("Show, Attend and Tell"). The encoder is frozen, so its features are computed once and cached
+# (src/models/feature_cache.py); only the decoder is trained.
 # The vocabulary and caption length are in the `captions:` section of base.yaml.
-# Skeleton from Step 1: Step 4 adds the decoder settings.
 base: base.yaml
+
+data:
+  batch_size: 64                # the decoder trains on cached features, so a bigger batch is cheap
 
 model:
   encoder: resnet50
@@ -9,11 +13,18 @@ model:
   encoder_checkpoint: outputs/checkpoints/cls_resnet50_finetune_best.pt
   freeze_encoder: true          # the brief requires a frozen encoder for captioning
   decoder: lstm_attention
+  d_model: 512                  # size of the projected image regions
+  embed_dim: 512                # size of a word vector
+  hidden_dim: 512               # size of the LSTM state
+  attention_dim: 512
+  dropout: 0.3
 
 train:
-  epochs: 20
-  lr: 0.0001                    # starting values copied from cls_resnet50_finetune.yaml
+  epochs: 30
+  lr: 0.0004                    # the value of the Show, Attend and Tell paper
   weight_decay: 0.0001
-  early_stopping_patience: 5
+  early_stopping_patience: 5    # on val loss
   amp: true
   checkpoint_dir: outputs/checkpoints
+  label_smoothing: 0.1
+  grad_clip: 5.0                # clip the gradient norm

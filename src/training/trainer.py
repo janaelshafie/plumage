@@ -35,6 +35,7 @@ def run_epoch(model, loader, task, device, optimizer=None, scaler=None, use_amp=
                 # The scaler scales the loss up so small float16 gradients don't become 0.
                 # When AMP is off it does nothing and this is a normal backward + step.
                 scaler.scale(loss).backward()
+                task.before_step(model, optimizer, scaler)   # e.g. gradient clipping (nothing for classification)
                 scaler.step(optimizer)
                 scaler.update()
 

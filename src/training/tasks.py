@@ -4,12 +4,20 @@ train_model() is the same loop for every task: epochs, optimizer, schedule, mixe
 checkpoints, early stopping, MLflow. What differs per task lives in a small Task class:
   - compute_loss():      how to get the loss (and the numbers to log) from one batch
   - extra_val_metrics(): optional scores that need the whole val set (e.g. BLEU for captions)
+  - before_step():       optional work between backward() and the optimizer step (e.g. gradient clipping)
   - monitor and mode:    which val number picks the best model, and if higher or lower is better
   - on_epoch_end():      optional work after each epoch (e.g. save a figure of val predictions)
 
 Milestone 2 adds ColorizationTask (Step 2) and CaptioningTask (Step 4) here.
 """
 
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from src.data.captions import PAD
+from src.utils.tracking import log_text
 import os
 
 import torch
@@ -33,6 +41,8 @@ class Task:
         """Scores that can't be summed batch by batch. None by default."""
         return {}
 
+    def before_step(self, model, optimizer, scaler):
+        """Called after backward() and before optimizer.step(). Does nothing by default."""
     def on_epoch_end(self, model, epoch, device):
         """Called once after every epoch (after validation). Does nothing by default."""
 
@@ -55,6 +65,17 @@ class ClassificationTask(Task):
         return loss, {"loss": loss.item() * n, "acc": correct}, n
 
 
+class CaptioningTask(Task):
+    """Milestone 2, Step 4: write the caption of an image, word by word.
+
+    Teacher forcing: the decoder gets <bos> w1 ... wn and must predict w1 ... wn <eos>, so at every
+    position the input is the REAL previous word (not the model's own guess). The loss is cross-entropy
+    over the vocabulary, ignoring <pad>, with label smoothing 0.1 while training (the model is not
+    pushed to be 100% sure of one word, because the 10 captions of an image use different words).
+    Gradients are clipped, which keeps the LSTM from blowing up.
+
+    Best model = lowest val loss. The loss and `acc` are per WORD (<pad> not counted); the loss is the
+    plain cross-entropy for train and val, so the two curves can be compared, and exp(loss) is the perplexity.
 class ColorizationTask(Task):
     """Milestone 2: gray (L) -> color (ab). L1 loss on ab; best model = lowest val L1 ("loss").
 
@@ -72,6 +93,50 @@ class ColorizationTask(Task):
     monitor = "loss"
     mode = "min"
 
+    def __init__(self, vocab, max_len, label_smoothing=0.1, grad_clip=5.0, n_samples=5):
+        self.vocab = vocab
+        self.max_len = max_len
+        self.label_smoothing = label_smoothing
+        self.grad_clip = grad_clip
+        self.n_samples = n_samples
+        self.epoch = 0
+
+    def compute_loss(self, model, batch, device):
+        features, captions = batch[0].to(device), batch[1].to(device)
+        inputs, targets = captions[:, :-1], captions[:, 1:]       # shifted by one: predict the next word
+        logits = model(features, inputs).float()                  # [B, T, V]
+        flat_logits = logits.reshape(-1, logits.size(-1))
+        flat_targets = targets.reshape(-1)
+
+        loss = F.cross_entropy(flat_logits, flat_targets, ignore_index=PAD, label_smoothing=self.label_smoothing)
+        with torch.no_grad():
+            real = flat_targets != PAD
+            n_words = real.sum().item()
+            plain_loss = F.cross_entropy(flat_logits, flat_targets, ignore_index=PAD).item()
+            correct = ((flat_logits.argmax(dim=1) == flat_targets) & real).sum().item()
+        # n = number of words, so the trainer's average is the exact loss per word.
+        return loss, {"loss": plain_loss * n_words, "acc": correct}, n_words
+
+    def before_step(self, model, optimizer, scaler):
+        scaler.unscale_(optimizer)      # gradients back to their real size (a no-op when AMP is off)
+        nn.utils.clip_grad_norm_(model.parameters(), self.grad_clip)
+
+    def extra_val_metrics(self, model, loader, device):
+        """No score here: it writes a few val captions with greedy decoding and saves them to MLflow
+        (so we can SEE the model learning). Returns {} because there is no number to add."""
+        self.epoch += 1
+        data = loader.dataset
+        picks = np.linspace(0, len(data.features) - 1, self.n_samples).astype(int)   # spread over the val set
+        model.eval()
+        with torch.no_grad():
+            ids, _ = model.generate(data.features[picks].float().to(device), self.max_len)
+        lines = []
+        for row, i in zip(ids.tolist(), picks):
+            lines.append(f"val image {i}\n  generated: {self.vocab.decode(row)}\n  reference: {data.captions[i][0]}")
+        text = "\n\n".join(lines)
+        print(text)
+        log_text(text, f"sample_captions/epoch_{self.epoch:02d}.txt")
+        return {}
     def __init__(self, preview=None, preview_dir=None, preview_every=2):
         self.preview = preview
         self.preview_dir = preview_dir
