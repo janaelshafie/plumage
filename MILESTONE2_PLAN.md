@@ -25,12 +25,12 @@ Step 1 Mohamed ────────┤                                      
 | 1 | Mohamed | Milestone 2 foundation: data, vocab, generic trainer, CLI registry | Shared | Sat 5 – Sun 6 Dec | ✅ Done | Thu 10 Dec |
 | 2 | Habiba | Colorization model and training | A | Mon 7 – Thu 10 Dec | 🔵 In progress | |
 | 3 | Jana | Colorization evaluation, experiments, benchmark, predict | A | Fri 11 – Tue 15 Dec | ⬜ Not started | |
-| 4 | Nouran | Caption decoders and training | B | Mon 7 – Thu 10 Dec | 🔵 In progress | |
-| 5 | Abdallah | Caption decoding, evaluation, benchmark, predict | B | Fri 11 – Tue 15 Dec | ⬜ Not started | |
+| 4 | Nouran | Caption decoders and training | B | Mon 7 – Thu 10 Dec | ✅ Done | Sun 13 Dec |
+| 5 | Abdallah | Caption decoding, evaluation, benchmark, predict | B | Fri 11 – Tue 15 Dec | 🔵 In progress | |
 | 6 | Mohamed | Integration: `demo` command, README, final report, fresh-clone check | Shared | Wed 16 – Thu 17 Dec | ⬜ Not started | |
 | – | Everyone | Demo video, rehearsal, LMS submission | – | Fri 18 Dec | ⬜ Not started | |
 
-**Baton is currently with:** Habiba (Step 2, Track A) and Nouran (Step 4, Track B)
+**Baton is currently with:** Abdallah (Step 5)
 
 ---
 
