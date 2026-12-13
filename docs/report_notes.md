@@ -241,3 +241,62 @@ We trained the best setting (random search, 79.7%) for the full 20 epochs. It go
 - `load_encoder_from_checkpoint` is in `classifier.py`, not `encoders.py` as planned: it needs `build_model`, and `classifier.py` already imports `encoders.py`, so the opposite import would be a loop.
 - The first trainer check wrote test runs into the committed `mlflow.db`. I restored it, and the trainer test now runs in a temporary folder. `mlflow.db` was committed to `main` against the team rule; it should be removed from git and ignored again.
 - The vocabulary counts all 5,394 non-val train images, including the 5 duplicates that are removed from training (50 captions out of 53,940, no visible effect).
+
+### Step 2 — Colorization model and training (Habiba)
+
+**What I did**
+- `forward_skips(x)` on both encoders (`src/models/encoders.py`): the feature maps at every resolution, for the U-Net's skip connections. `skip_channels` gives their channel counts. The old methods are unchanged.
+- `src/models/colorizer.py`: `UNetColorizer(encoder, mean, std, decoder_channels, freeze_encoder)`, `build_colorizer(cfg)` and `load_colorizer(path)` (rebuilds a trained colorizer from its own checkpoint, without the Milestone 1 file; Step 3 needs it for `predict`).
+- `ColorizationTask` in `src/training/tasks.py`: L1 loss on ab, best model = lowest val L1. A Task can now have an `on_epoch_end` hook; the colorization task uses it to save a `gray | ours | ground truth` grid of 8 fixed val images after epoch 1 and every 2 epochs (`outputs/figures/colorization/<config>/`, also in MLflow).
+- Two-stage training: `train_two_stage` in `src/training/trainer.py`. `train_model` got optional `params`, `epochs`, `first_epoch` and `best` arguments so it can be called once per stage; without them it behaves as before (classification unchanged).
+- `python -m src.cli train --task colorization --config configs/color_resnet50_unet.yaml` (or `color_scratch_unet.yaml`): builds the data (`build_color_dataloaders`, same train/val/test images as Milestone 1), trains, saves `outputs/checkpoints/<config>_best.pt`, the curves (with a line where the encoder is unfrozen), the preview grids, and logs parameter counts, training time and test L1 to MLflow.
+- `plot_training_curves` now draws one plot per logged number, so it works for colorization (loss only) as well as classification (loss and accuracy, same figure as before).
+- Tests: 11 new in `tests/test_colorizer.py` (skip sizes, output shape and range, odd image sizes, frozen encoder gets no gradients, building from a Milestone 1 checkpoint, the L1 loss, a full two-stage run, configs). 46 tests pass.
+
+**Architecture** (224×224 input; decoder levels deepest first)
+
+| Level | Size | ResNet-50 skip (channels) | Scratch CNN skip (channels) | Decoder output channels |
+|---|---|---|---|---|
+| Input | 224² | L repeated to 3 channels, normalized (ImageNet stats / CUB stats) | | |
+| Encoder bottom | 7² | `layer4` (2048) | block 5 (512) | – |
+| Decoder 1 | 14² | `layer3` (1024) | block 4 (256) | 256 |
+| Decoder 2 | 28² | `layer2` (512) | block 3 (128) | 128 |
+| Decoder 3 | 56² | `layer1` (256) | block 2 (64) | 64 |
+| Decoder 4 | 112² | stem: conv1-bn-relu (64) | block 1 (32) | 32 |
+| Decoder 5 | 224² | the L input (1) | the L input (1) | 16 |
+| Head | 224² | 1×1 conv → 2 channels → tanh = ab | | |
+
+Each decoder level: bilinear upsample ×2, concatenate the skip, then two Conv3×3-BN-ReLU.
+
+| Model | Total params | Encoder | Decoder |
+|---|---|---|---|
+| ResNet-50 U-Net | 32.5M | 23.5M | 9.0M |
+| Scratch-CNN U-Net | 7.9M | 4.7M | 3.1M |
+
+**Training settings** (both models, `configs/color_resnet50_unet.yaml` / `color_scratch_unet.yaml`): AdamW, weight decay 1e-4, batch 32, mixed precision, 20 epochs in total. Stage 1: 5 epochs, encoder frozen, decoder lr 3e-4. Stage 2: 15 epochs, everything learns, decoder lr 3e-4, encoder lr 3e-5 (10× lower). Cosine schedule within each stage; early stopping patience 5 within each stage; the checkpoint is the best val L1 over both stages. Augmentation: random crop (50–100%) and horizontal flip only.
+
+**Why**
+- *U-Net with skip connections:* the 7×7 bottom map knows *what* is in the image (a bird, water, grass) but not *where* edges are. The skips give the decoder the fine detail from the early layers, so colors stay inside the bird's outline instead of bleeding. The last level gets L itself, the only full-resolution input.
+- *L repeated to 3 channels and normalized like the encoder's training data:* the encoders were trained on RGB photos with ImageNet (ResNet-50) or CUB (scratch) statistics. A gray photo as 3 equal channels is what they "expect" from a gray image. `build_colorizer` checks that the config's normalization matches the encoder checkpoint, because a mismatch would not crash, it would just give worse results.
+- *tanh output:* ab is scaled to [-1, 1] by the dataset, and tanh can't predict colors outside that range.
+- *L1 instead of L2 loss:* colorization is ambiguous (the same gray feather can be brown, red or blue). When the model is unsure, the L2 loss is lowest for the **mean** of the possible colors, which is a dull grey-brown: this is why L2 colorizers look sepia (Zhang et al., 2016, section 3). L1 is lowest for the **median**, which is less washed out, and it punishes big errors less, so the model is not pushed as hard to "safe" grey. It does not fully solve the problem (Zhang et al. use classification over color bins with class rebalancing for that), but it is a simple loss that is easy to compare across models.
+- *Two-stage training:* the decoder starts random, so its first gradients are large and noisy. With the encoder frozen first, those gradients can't damage what the encoder learned in Milestone 1. After 5 epochs the decoder is reasonable, and the encoder can adapt to colorization with a 10× lower lr (it only needs small changes).
+- *Same decoder and training for both encoders:* so the ResNet-50 vs scratch comparison measures the encoder, not the decoder size or the training recipe.
+
+**Results** (fill in after the Colab runs)
+
+| Model | Best epoch | Val L1 | Test L1 | Training time (T4) | MLflow run |
+|---|---|---|---|---|---|
+| ResNet-50 U-Net | | | | | |
+| Scratch-CNN U-Net | | | | | |
+
+Curves: `outputs/figures/curves/<config>.png`. Preview grids: `outputs/figures/colorization/<config>/`.
+
+**Checks**
+- A 3-epoch run of the real `train --task colorization` command on 64 train / 16 val / 16 test CUB images (scratch encoder, on a laptop GPU) went through both stages, saved the checkpoint, the curves and the preview grids, and logged to MLflow. The colors there are only a blue tint, as expected after so little training.
+- `python -m pytest`: 46 passed (35 old + 11 new), so Milestone 1 still works.
+
+**Problems**
+- The trainer had a single optimizer over all parameters and one learning rate, so two-stage training with a different encoder lr was not possible. Instead of copying the loop, I added optional arguments to `train_model` and call it once per stage.
+- Stage 1 prints `epoch 1/5` and stage 2 continues at `epoch 6/20`, because each stage is one `train_model` call; the epoch numbers in MLflow and the checkpoint are global.
+- `lab2rgb` warns when a predicted Lab color can't be shown on screen and clips it. That is normal for model outputs, so the preview grid hides that warning.
