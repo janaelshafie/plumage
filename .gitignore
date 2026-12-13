@@ -9,6 +9,9 @@ wandb/
 *.pth
 *.ckpt
 
+# Third-party code we benchmark against (cloned, not committed)
+/external/
+
 # Python
 __pycache__/
 *.py[cod]
