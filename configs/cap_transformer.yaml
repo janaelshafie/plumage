@@ -1,0 +1,28 @@
+# Captioning (Milestone 2, Step 4): Transformer decoder (3 layers, 8 heads, d=512) with masked
+# self-attention over the words and cross-attention over the 49 image regions.
+# Same frozen ResNet-50 features and same cache as cap_lstm_attention.yaml.
+base: base.yaml
+
+data:
+  batch_size: 64
+
+model:
+  encoder: resnet50
+  encoder_checkpoint: outputs/checkpoints/cls_resnet50_finetune_best.pt
+  freeze_encoder: true
+  decoder: transformer
+  d_model: 512
+  num_layers: 3
+  num_heads: 8
+  ff_dim: 2048
+  dropout: 0.1
+
+train:
+  epochs: 30
+  lr: 0.0002
+  weight_decay: 0.0001
+  early_stopping_patience: 5
+  amp: true
+  checkpoint_dir: outputs/checkpoints
+  label_smoothing: 0.1
+  grad_clip: 1.0                # the Transformer is more sensitive to big gradient steps than the LSTM
