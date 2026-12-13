@@ -12,12 +12,13 @@ def save_color_grid(L, pred_ab, true_ab, path, title=None, row_labels=None):
     """One row per image: gray input | model's colors | real colors.
 
     L: [B, 1, H, W], pred_ab / true_ab: [B, 2, H, W], scaled like ColorizationDataset.
+    row_labels: optional text shown left of each row (e.g. species and PSNR).
     """
     # lab2rgb warns when a predicted color is outside what a screen can show and clips it;
     # that is expected for model outputs, so the warning is not printed every epoch.
     n = len(L)
-    width = 7.5 + (2 if row_labels else 0)  
-    fig, axes = plt.subplots(n, 3, figsize=(7.5, 2.5 * n), squeeze=False)
+    width = 7.5 + (2 if row_labels else 0)   # room for the labels
+    fig, axes = plt.subplots(n, 3, figsize=(width, 2.5 * n), squeeze=False)
     for i in range(n):
         gray = L[i, 0].float().cpu().numpy()
         with warnings.catch_warnings():
@@ -26,13 +27,13 @@ def save_color_grid(L, pred_ab, true_ab, path, title=None, row_labels=None):
                       (lab_to_rgb(L[i].float(), pred_ab[i].float()), "ours"),
                       (lab_to_rgb(L[i].float(), true_ab[i].float()), "ground truth")]
         for ax, (image, name) in zip(axes[i], panels):
-            if row_labels:
-                axes[i][0].text(-0.04, 0.5, row_labels[i], transform=axes[i][0].transAxes,
-                                ha="right", va="center", fontsize=8)
             ax.imshow(image, cmap="gray" if image.ndim == 2 else None, vmin=0, vmax=1)
             ax.axis("off")
             if i == 0:
                 ax.set_title(name)
+        if row_labels:   # once per row, left of the first image
+            axes[i][0].text(-0.04, 0.5, row_labels[i], transform=axes[i][0].transAxes,
+                            ha="right", va="center", fontsize=8)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     if title:
         fig.suptitle(title)
@@ -41,6 +42,7 @@ def save_color_grid(L, pred_ab, true_ab, path, title=None, row_labels=None):
         fig.tight_layout()
     fig.savefig(path, dpi=100)
     plt.close(fig)
+
 
 def plot_species_scores(species_scores, path, k=10, label="mean PSNR (dB)"):
     """Horizontal bars: the k species with the lowest score (red) and the k with the highest (green).
