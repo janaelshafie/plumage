@@ -18,7 +18,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from src.data.captions import PAD
-from src.data.color_bins import annealed_mean, downsample, soft_encode
+from src.data.color_bins import downsample, soft_encode
 from src.utils.tracking import log_text
 
 
@@ -202,8 +202,6 @@ class ColorBinsTask(ColorizationTask):
         loss = (pixel_weight * cross_entropy).mean()
 
         with torch.no_grad():
-            pred = annealed_mean(logits, model.centers, model.temperature)
-            pred = F.interpolate(pred, size=L.shape[-2:], mode="bilinear", align_corners=False)
-            l1 = F.l1_loss(pred, ab)
+            l1 = F.l1_loss(model.logits_to_ab(logits, L.shape[-2:]), ab)
         n = len(L)
         return loss, {"loss": loss.item() * n, "l1": l1.item() * n}, n
