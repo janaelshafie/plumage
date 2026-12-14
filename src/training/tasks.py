@@ -18,6 +18,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from src.data.captions import PAD
+from src.data.color_bins import annealed_mean, downsample, soft_encode
 from src.utils.tracking import log_text
 
 
@@ -178,3 +179,31 @@ class ColorizationTask(Task):
         save_color_grid(L, pred, ab, path, title=f"epoch {epoch}")
         log_file(path)
         self.preview_paths.append(path)
+
+
+class ColorBinsTask(ColorizationTask):
+    """Colorization as classification over color bins (Zhang et al., 2016), for BinUNetColorizer.
+
+    Loss: cross-entropy between the predicted bin probabilities and the soft target (each real
+    color spread over its 5 nearest bins), at 1/4 resolution, with each pixel weighted by how
+    rare its color is (see src/data/color_bins.py). Without the weights the model would still
+    favor the common dull colors.
+
+    "loss" (val) picks the best epoch. "l1" is the L1 error of the final colors (annealed
+    mean, full resolution), logged so the curves can be compared with the L1 models.
+    """
+
+    def compute_loss(self, model, batch, device):
+        L, ab = batch[0].to(device), batch[1].to(device)
+        logits = model.bin_logits(L).float()                         # [B, Q, H/4, W/4]
+        target = soft_encode(downsample(ab), model.centers)          # [B, Q, H/4, W/4]
+        pixel_weight = model.bin_weights[target.argmax(dim=1)]       # [B, H/4, W/4]
+        cross_entropy = -(target * F.log_softmax(logits, dim=1)).sum(dim=1)
+        loss = (pixel_weight * cross_entropy).mean()
+
+        with torch.no_grad():
+            pred = annealed_mean(logits, model.centers, model.temperature)
+            pred = F.interpolate(pred, size=L.shape[-2:], mode="bilinear", align_corners=False)
+            l1 = F.l1_loss(pred, ab)
+        n = len(L)
+        return loss, {"loss": loss.item() * n, "l1": l1.item() * n}, n
