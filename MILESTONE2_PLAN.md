@@ -24,13 +24,13 @@ Step 1 Mohamed ────────┤                                      
 |---|-------|------|-------|---------|--------|-------------|
 | 1 | Mohamed | Milestone 2 foundation: data, vocab, generic trainer, CLI registry | Shared | Sat 5 – Sun 6 Dec | ✅ Done | Thu 10 Dec |
 | 2 | Habiba | Colorization model and training | A | Mon 7 – Thu 10 Dec | ✅ Done | Sun 13 Dec |
-| 3 | Jana | Colorization evaluation, experiments, benchmark, predict | A | Fri 11 – Tue 15 Dec | 🔵 In progress | |
+| 3 | Jana | Colorization evaluation, experiments, benchmark, predict | A | Fri 11 – Tue 15 Dec | ✅ Done | Mon 14 Dec |
 | 4 | Nouran | Caption decoders and training | B | Mon 7 – Thu 10 Dec | ✅ Done | Sun 13 Dec |
 | 5 | Abdallah | Caption decoding, evaluation, benchmark, predict | B | Fri 11 – Tue 15 Dec | 🔵 In progress | |
 | 6 | Mohamed | Integration: `demo` command, README, final report, fresh-clone check | Shared | Wed 16 – Thu 17 Dec | ⬜ Not started | |
 | – | Everyone | Demo video, rehearsal, LMS submission | – | Fri 18 Dec | ⬜ Not started | |
 
-**Baton is currently with:** Jana (Step 3, Track A) and Abdallah (Step 5, Track B)
+**Baton is currently with:** Abdallah (Step 5, Track B). Track A is done; Mohamed (Step 6) starts when Step 5 is done.
 
 ---
 
@@ -155,22 +155,22 @@ configs for ResNet-50 and scratch U-Nets
 **Goal:** Measure colorization properly, run one extra experiment, compare against published open-source colorizers, and add `predict`.
 
 ### Checklist
-- [ ] `src/evaluation/color_metrics.py`, all on RGB images in `[0, 255]` after `lab_to_rgb`:
+- [x] `src/evaluation/color_metrics.py`, all on RGB images in `[0, 255]` after `lab_to_rgb`:
   - **PSNR** (pixel error on a log scale, higher is better), **SSIM** (structure similarity), **MAE**, and the **colorfulness** score (Hasler & Süsstrunk, 2003) to catch models that play safe with dull colors.
   - `evaluate_colorizer(model, loader)` returning all of them.
   - A **grayscale baseline**: the gray input used as the prediction. Any model must beat it.
-- [ ] Add PSNR to the validation metrics in `ColorizationTask` so MLflow shows it during training.
-- [ ] Evaluate Habiba's two checkpoints on the full test set. Table: model, PSNR, SSIM, MAE, colorfulness, params, training time.
-- [ ] One experiment: ResNet-50 U-Net with the **plain ImageNet** encoder vs **our CUB fine-tuned** encoder. Does Milestone 1 training help colorization? (This is the "what you learn in one task carries into the next" point from the brief.)
-- [ ] Figures in `docs/figures/`:
+- [x] Add PSNR to the validation metrics in `ColorizationTask` so MLflow shows it during training.
+- [x] Evaluate Habiba's two checkpoints on the full test set. Table: model, PSNR, SSIM, MAE, colorfulness, params, training time.
+- [x] One experiment: ResNet-50 U-Net with the **plain ImageNet** encoder vs **our CUB fine-tuned** encoder. Does Milestone 1 training help colorization? (This is the "what you learn in one task carries into the next" point from the brief.)
+- [x] Figures in `docs/figures/`:
   - grid of `grayscale | ours | ground truth` (at least 8 birds)
   - best 5 and worst 5 test images by PSNR, with a short explanation of what goes wrong
   - mean PSNR per species (top and bottom 10): are bright species (e.g. cardinals, tanagers) harder than dull ones?
-- [ ] Benchmark (`docs/benchmark.md`, colorization section): run Zhang et al. ECCV16 and SIGGRAPH17 on the **same test images at the same size** with **the same metrics**. Explain the differences (they trained on 1.3M ImageNet images; their class-rebalanced loss makes colors brighter, which can lower PSNR).
-- [ ] `predict`: `python -m src.cli predict --task colorization --image bird.jpg --checkpoint outputs/checkpoints/color_resnet50_unet_best.pt` converts the image to gray, colorizes it, and saves `gray | colorized | original` to `outputs/predictions/`. It also works on a photo that is already grayscale.
-- [ ] Pick the final colorization model and write why.
-- [ ] Report notes: what each metric measures and what our scores mean, the experiment, the benchmark, and failures.
-- [ ] Update the progress tracker.
+- [x] Benchmark (`docs/benchmark.md`, colorization section): run Zhang et al. ECCV16 and SIGGRAPH17 on the **same test images at the same size** with **the same metrics**. Explain the differences (they trained on 1.3M ImageNet images; their class-rebalanced loss makes colors brighter, which can lower PSNR).
+- [x] `predict`: `python -m src.cli predict --task colorization --image bird.jpg --checkpoint outputs/checkpoints/color_resnet50_unet_best.pt` converts the image to gray, colorizes it, and saves `gray | colorized | original` to `outputs/predictions/`. It also works on a photo that is already grayscale.
+- [x] Pick the final colorization model and write why.
+- [x] Report notes: what each metric measures and what our scores mean, the experiment, the benchmark, and failures.
+- [x] Update the progress tracker.
 
 ### Files
 `src/evaluation/color_metrics.py`, `src/training/tasks.py`, `src/visualization/color_plots.py`, `src/cli.py`, `docs/benchmark.md`, `docs/figures/`
@@ -345,8 +345,15 @@ add final report
   - Add `predict` for `captioning` to `TASKS` in `src/cli.py`.
 
 ### Jana → Mohamed
-- Date:
+- Date: Mon 14 Dec
 - Notes:
+  - **Final colorization model:** `color_resnet50_unet_best.pt`: Habiba's ResNet-50 U-Net with our CUB encoder (Drive link in Habiba → Jana). Lowest val L1 (0.0625). Test: PSNR 24.40 dB, SSIM 0.930, MAE 11.34, colorfulness 24.5 (real photos 38.5).
+  - **Experiment checkpoint** (not needed for the demo): `color_resnet50_imagenet_unet_best.pt` on the Drive. Same scores within noise, so Milestone 1 training neither helps nor hurts colorization.
+  - **Predict:** `python -m src.cli predict --task colorization --image bird.jpg --checkpoint outputs/checkpoints/color_resnet50_unet_best.pt` saves `<image>_<checkpoint>.png` (`gray | colorized | original`; no original panel for a black-and-white photo) and `<image>_<checkpoint>_colorized.png` to `outputs/predictions/`. It needs only that checkpoint. For `demo`, the core is in `predict_colorization` in `src/cli.py`: `load_colorizer` → resize (no crop) → `rgb_to_lab` → L/100 → model → `to_rgb(L, ab)`.
+  - **Other commands:** `analyze --task colorization --checkpoint <ckpt>` (test metrics and figures in `outputs/analysis/<checkpoint>/`, about 3 min on a GPU, 30 min on a CPU) and `benchmark --task colorization` (gray baseline and Zhang et al.; needs `git clone https://github.com/richzhang/colorization external/colorization`, which is in `.gitignore`).
+  - **Benchmark:** ours 24.40 dB, Zhang et al. SIGGRAPH17 23.62, ECCV16 21.85, gray baseline 22.60. Ours is the most accurate but the least colorful of the three (ECCV16 39.6, SIGGRAPH17 29.4). Full table and reasons in `docs/benchmark.md`.
+  - **For the report:** results, experiment, best/worst and per-species findings, benchmark summary and final model are in `docs/report_notes.md` (Milestone 2, Step 3). Figures: `docs/figures/color_*.png`. The MLflow runs (`color_resnet50_imagenet_unet`, `analyze_*`, `benchmark_colorization`) are in `mlflow.db`.
+  - `notebooks/04_colorization_eval_kaggle.ipynb` reruns everything on Kaggle (GPU T4, Internet on, a dataset with the two checkpoints) in about 50 min.
 
 ### Abdallah → Mohamed
 - Date:
