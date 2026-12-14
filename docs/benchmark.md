@@ -42,3 +42,47 @@ Links (the full citations are in [references.md](references.md)):
 6. **Noise.** With 5,794 test images, the 95% confidence interval on our accuracy is about ±1 point. So the 1.4-point gap to the 224 px paper is small and not a big win.
 
 **In short:** at the same input size we match the published ResNet-50 result. The 2–3 point gap to the 448 px results is about what the DT-RAM paper attributes to resolution alone. Training at 448 px is the first thing we would try next, at about 4× the compute per image.
+
+---
+
+# Benchmark: our colorizers vs Zhang et al. on CUB-200-2011
+
+There are no published colorization results on CUB, so we use option 1 of section 5.11: we **run open-source models ourselves** on our test set and score them with our metrics (`python -m src.cli benchmark --task colorization`).
+
+- **ECCV16:** Zhang, Isola & Efros, *Colorful Image Colorization*, ECCV 2016. Predicts a probability for each of 313 ab color bins and re-weights rare, saturated colors during training.
+- **SIGGRAPH17:** Zhang et al., *Real-Time User-Guided Image Colorization with Learned Deep Priors*, SIGGRAPH 2017, used with no user hints. A U-Net with a regression loss, closer to our model.
+
+Code and weights: https://github.com/richzhang/colorization (BSD-2 licence).
+
+## Is the comparison fair?
+
+| | Ours | Zhang et al. |
+|---|---|---|
+| Test images | Official CUB test split, 5,794 images, resized to 256 and center-cropped to 224 | **Same images, same crop** |
+| Input | L channel (Lab) | Same L, resized to 256 (their training size); their ab is resized back to 224 |
+| Metrics | PSNR, SSIM, MAE, colorfulness on RGB (`src/evaluation/color_metrics.py`) | **Same code** (`evaluate_colorizer`) |
+| Training data | 5,389 CUB train images | 1.3M ImageNet images (never saw CUB) |
+
+The images, the crop and the metric code are identical. The only adaptation is the 224 → 256 → 224 resize for their models, which is also what their own demo does (predict at 256, resize the colors to the photo).
+
+## Results
+
+| Model | Training data | Test PSNR (dB) | SSIM | MAE | Colorfulness |
+|---|---|---|---|---|---|
+| Real photos | – | – | – | – | 38.5 |
+| Grayscale baseline | – | 22.60 | 0.924 | 14.91 | 0.0 |
+| Zhang et al. ECCV16 | ImageNet, 1.3M | 21.85 | 0.915 | 15.02 | **39.6** |
+| Zhang et al. SIGGRAPH17 | ImageNet, 1.3M | 23.62 | 0.925 | 12.35 | 29.4 |
+| **ResNet-50 U-Net (ours, final)** | CUB, 5.4k | **24.40** | **0.930** | **11.34** | 24.5 |
+| Scratch-CNN U-Net (ours) | CUB, 5.4k | 23.63 | 0.926 | 12.59 | 18.1 |
+
+SSIM and PSNR on images in [0, 1]; MAE on the 0–255 scale; colorfulness: Hasler & Süsstrunk (2003), closer to the real photos is better.
+
+## Where the differences come from
+
+**Ours scores best on all three pixel metrics; ECCV16 is the only one as colorful as the real photos, and it scores below the gray baseline.** Even our scratch-CNN U-Net matches SIGGRAPH17 on PSNR. Three reasons:
+1. **Loss.** ECCV16 classifies into color bins and boosts rare, saturated colors, so its colors are as vivid as the real photos (39.6 vs 38.5), but a confident wrong color costs more PSNR than a dull one: it ends 0.75 dB **below** the gray baseline. Our L1 regression plays safe: the highest PSNR, but only 64% of the real colorfulness. SIGGRAPH17 also uses a regression loss and lands in between on both. On a sample of 32 test images (all albatrosses), ECCV16 painted grey albatrosses orange-brown.
+2. **Data.** They trained on 1.3M varied photos; we trained on 5.4k bird photos. Ours knows birds and their backgrounds (water, sky, branches); theirs knows far more objects.
+3. **Domain.** Our decoder was trained only on CUB, so its "safe" colors are the typical colors of birds and their backgrounds; theirs never saw CUB. The encoder's Milestone 1 fine-tuning is not the reason: our experiment with the plain ImageNet encoder scored the same (24.33 dB, report notes Step 3).
+
+**What this means.** PSNR, SSIM and MAE reward the safest colors, and colorfulness rewards the boldest; they rank ours, SIGGRAPH17 and ECCV16 in opposite orders. Our model is the most *accurate* on birds, not the most *vivid*. Judging which one looks more natural would need people to compare them, as Zhang et al. did with their colorization "Turing test".
