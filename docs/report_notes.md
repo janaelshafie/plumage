@@ -320,7 +320,8 @@ Curves: `outputs/figures/curves/<config>.png`. Preview grids: `outputs/figures/c
 - `predict --task colorization --image <photo> --checkpoint <ckpt>`: converts the photo to gray (its L channel), colorizes it and saves `gray | colorized | original`, plus the colorized image alone. A photo that is already black and white gets `gray | colorized`. It needs only the colorization checkpoint.
 - `benchmark --task colorization`: the grayscale baseline and Zhang et al. ECCV16 and SIGGRAPH17 on our test set (`src/models/external_colorizers.py`).
 - Experiment config `configs/color_resnet50_imagenet_unet.yaml`: the ResNet-50 U-Net with the plain ImageNet encoder instead of our CUB fine-tuned one.
-- `notebooks/04_colorization_eval_kaggle.ipynb` runs the GPU parts on Kaggle.
+- Second experiment, colorization as classification over color bins (Zhang et al., 2016) to fix the dull colors: `src/data/color_bins.py` (bins measured on the train split, saved in `configs/color_bins.json`), `BinUNetColorizer` in `src/models/colorizer.py`, `ColorBinsTask` in `src/training/tasks.py`, `configs/color_resnet50_imagenet_bins.yaml`; 6 tests in `tests/test_color_bins.py`. `analyze --compare <checkpoint>` draws two colorizers side by side.
+- `notebooks/04_colorization_eval_kaggle.ipynb` and `notebooks/05_colorization_bins_kaggle.ipynb` run the GPU parts on Kaggle.
 
 **The metrics.** Every metric compares two RGB images built from the **same L** (the gray input): one with the predicted ab, one with the real ab. The brightness is identical, so every difference comes from the colors.
 
@@ -365,6 +366,33 @@ Why: the Milestone 1 fine-tuning taught the encoder to **tell species apart** (f
 
 ![ImageNet-encoder experiment: training curves](figures/color_resnet50_imagenet_unet.png)
 
+**Second experiment: can a different loss fix the dull colors?** Our L1 models reach only 64% of the real photos' colorfulness. Why: from the gray input alone, a feather could be red, blue or brown. The model must output one color, and the color with the lowest L1 error over those options is a compromise between them, close to grey. So we retrained the same U-Net (plain ImageNet encoder, same data, schedule and 20 epochs) with the loss of Zhang et al. (ECCV 2016) instead of L1 (`configs/color_resnet50_imagenet_bins.yaml`, `src/data/color_bins.py`, `BinUNetColorizer`, `ColorBinsTask`):
+- **Colors as classes.** The ab plane is cut into 10×10 squares; the 220 squares that occur in our train photos are the classes (Zhang et al. found 313 on ImageNet). The model gives a probability to each, at 1/4 resolution (56×56).
+- **Rare colors count more.** Each pixel's cross-entropy is weighted by how rare its color is in the train photos: grey (25% of all pixels) gets 0.18, the rarest bright colors about 7.
+- **A bold choice.** The final color is the "annealed mean": the probabilities are sharpened (temperature 0.38) and then averaged. A plain average would be dull again; the single most likely bin would be patchy.
+
+| Loss (same U-Net, ImageNet encoder) | Val L1 | Test PSNR | SSIM | MAE | Colorfulness |
+|---|---|---|---|---|---|
+| L1 regression | 0.0627 | **24.33** | **0.930** | **11.37** | 24.8 |
+| Color bins + rebalancing | 0.0769 | 22.66 | 0.919 | 13.46 | **38.9** |
+| Real photos | – | – | – | – | 38.5 |
+
+- **The colors are fixed:** colorfulness 38.9, the same as the real photos (38.5), up from 24.8. Per image, the gap to the real colorfulness drops from 16.2 to 12.5.
+- **The pixel scores get worse:** -1.7 dB PSNR, now just above the grayscale baseline (22.60). The bins model has the higher PSNR on only 29% of the test images.
+- **It depends on the bird.** Split into four groups by how colorful the real photo is, the bins model wins on the most colorful quarter (20.7 vs 20.3 dB) and loses most on the dullest (24.2 vs 28.5 dB). Over the species, its PSNR gain goes with the species' real colorfulness (correlation 0.71). It is better on Prairie and Blue-winged Warblers, American Goldfinch and Indigo Bunting, and worst on grey and brown birds (White-breasted Nuthatch, sparrows, Clark's Nutcracker, Horned Lark: about -3.7 to -4 dB).
+
+![L1 vs color bins on 8 test birds](figures/color_compare_l1_vs_bins.png)
+![Where the bins model wins most](figures/color_bins_wins.png)
+![Where the bins model loses most](figures/color_bins_loses.png)
+
+- **Wins:** yellow birds come out yellow (Western Meadowlark's chest, Nashville Warbler, Common Yellowthroat), the Green Violetear gets its green background (15.9 → 24.0 dB), the Eared Grebe its chestnut flanks.
+- **Losses:** it invents colors where there are none: a bright yellow head on a white Red-legged Kittiwake (30.6 → 16.8 dB), a reddish Green Kingfisher, grey sea and sky painted blue. Grey photos are where "being bold" costs the most.
+- Training: val loss flattened after about epoch 15, best at epoch 20; about 20 min on a Kaggle T4.
+
+![Color-bins model: training curves](figures/color_resnet50_imagenet_bins.png)
+
+**Answer:** the loss caused the dull colors, and changing it fixes them, at a cost of 1.7 dB PSNR. The two losses make opposite mistakes: L1 leaves colorful birds dull, the bins loss paints colors onto grey birds. This is the same trade-off as between SIGGRAPH17 (regression) and ECCV16 (bins) in the benchmark. Which one looks better can't be settled with these metrics; it would need people to judge.
+
 **Best and worst images, and the hardest species** (`docs/figures/color_*.png`)
 ![Worst 5](figures/color_worst5_resnet50.png)
 ![PSNR per species](figures/color_species_psnr_resnet50.png)
@@ -390,7 +418,7 @@ Why: the Milestone 1 fine-tuning taught the encoder to **tell species apart** (f
 - So the pixel metrics rank models by "safe" colors, and colorfulness ranks them the other way. Neither alone says which looks better; that needs people to look (the original Zhang et al. paper used a human "Turing test").
 
 
-**Final model: ResNet-50 U-Net with our CUB fine-tuned encoder** (`color_resnet50_unet_best.pt`). It has the lowest **val L1** (0.0625; chosen on val, like Milestone 1: the test numbers are only reported). The ImageNet-encoder version is within noise of it, so it is kept: all three tasks then start from the same Milestone 1 encoder (classification trained it, captioning uses it frozen, colorization fine-tunes it).
+**Final model: ResNet-50 U-Net with our CUB fine-tuned encoder** (`color_resnet50_unet_best.pt`). It has the lowest **val L1** (0.0625; chosen on val, like Milestone 1: the test numbers are only reported). The ImageNet-encoder version is within noise of it, so it is kept: all three tasks then start from the same Milestone 1 encoder (classification trained it, captioning uses it frozen, colorization fine-tunes it). The color-bins model is not chosen: it was trained with a different loss, so val L1 doesn't compare them fairly, and it scores lower on every pixel metric. It is the better choice when vivid colors matter more than pixel accuracy (`color_resnet50_imagenet_bins_best.pt` on the Drive).
 
 **Problems**
 - The first version of `save_color_grid` drew each row label three times (once per column), and the extra width for the labels was computed but not used. Fixed.
