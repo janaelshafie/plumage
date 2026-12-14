@@ -1,0 +1,13 @@
+# Step 3, second experiment: colorization as CLASSIFICATION over color bins (Zhang et al., 2016)
+# instead of L1 regression, to get less dull colors. See src/data/color_bins.py.
+# Same as color_resnet50_imagenet_unet.yaml (plain ImageNet encoder, same decoder, data and
+# two-stage schedule), so the only change is the output and the loss. The ImageNet encoder scored
+# the same as our CUB one (24.33 vs 24.40 dB) and needs no Milestone 1 checkpoint on Kaggle.
+#   python -m src.data.color_bins   (once: measures the bins on the train split; committed)
+#   python -m src.cli train --task colorization --config configs/color_resnet50_imagenet_bins.yaml
+base: color_resnet50_imagenet_unet.yaml
+
+model:
+  output: bins                       # "ab" = L1 regression (the default)
+  bins_path: configs/color_bins.json # bin centers and how often each occurs in the train photos
+  temperature: 0.38                  # annealed mean: lower = bolder colors (Zhang et al.: 0.38)

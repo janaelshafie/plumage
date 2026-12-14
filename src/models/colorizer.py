@@ -21,6 +21,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from src.data.color_bins import annealed_mean, downsample, load_bins
 from src.data.transforms import get_mean_std
 from src.models.classifier import load_checkpoint
 from src.models.encoders import build_encoder
@@ -97,7 +98,8 @@ class UNetColorizer(nn.Module):
             self.encoder.eval()
         return self
 
-    def forward(self, L):
+    def features(self, L):
+        """The last decoder level's output, [B, decoder_channels[-1], H, W]: everything but the head."""
         # The encoder was trained on RGB photos: give it the gray image as 3 equal channels,
         # normalized like its training images.
         x = (L.repeat(1, 3, 1, 1) - self.mean) / self.std
@@ -106,13 +108,43 @@ class UNetColorizer(nn.Module):
         x = skips[-1]
         for block, skip in zip(self.decoder, list(reversed(skips[:-1])) + [L]):
             x = block(x, skip)
-        return torch.tanh(self.head(x))
+        return x
+
+    def forward(self, L):
+        return torch.tanh(self.head(self.features(L)))
 
     def encoder_parameters(self):
         return list(self.encoder.parameters())
 
     def decoder_parameters(self):
         return list(self.decoder.parameters()) + list(self.head.parameters())
+
+
+class BinUNetColorizer(UNetColorizer):
+    """The same U-Net, but colorization as classification (Zhang et al., 2016; see
+    src/data/color_bins.py): the head gives a score for each of the Q color bins.
+
+    bin_logits(L): [B, Q, H/4, W/4] scores, used by the loss (ColorBinsTask)
+    forward(L):    ab [B, 2, H, W] like UNetColorizer (annealed mean, upsampled), so
+                   evaluation, predict and the previews work unchanged
+    """
+
+    def __init__(self, encoder, mean, std, decoder_channels, centers, weights,
+                 temperature=0.38, freeze_encoder=False):
+        super().__init__(encoder, mean, std, decoder_channels, freeze_encoder)
+        self.temperature = temperature
+        # Buffers: saved in the checkpoint, so load_colorizer gets the exact bins.
+        self.register_buffer("centers", centers)        # [Q, 2] in ab units
+        self.register_buffer("bin_weights", weights)    # [Q] rebalancing weights for the loss
+        self.head = nn.Conv2d(self.head.in_channels, len(centers), kernel_size=1)
+
+    def bin_logits(self, L):
+        # Average the 224² features down to 56², like the target colors in the loss.
+        return self.head(downsample(self.features(L)))
+
+    def forward(self, L):
+        ab = annealed_mean(self.bin_logits(L), self.centers, self.temperature)
+        return F.interpolate(ab, size=L.shape[-2:], mode="bilinear", align_corners=False)
 
 
 def build_colorizer(cfg, load_encoder_weights=True):
@@ -123,6 +155,8 @@ def build_colorizer(cfg, load_encoder_weights=True):
                               Empty (null) -> plain ImageNet ResNet-50 (for the "does CUB
                               fine-tuning help?" experiment in Step 3)
     model.decoder_channels:   see UNetColorizer
+    model.output:             "ab" (default, L1 regression) or "bins" (BinUNetColorizer;
+                              model.bins_path and model.temperature)
     data.normalization:       must match how the encoder was trained (checked below)
 
     load_encoder_weights=False builds the same model with random weights and no download;
@@ -146,6 +180,11 @@ def build_colorizer(cfg, load_encoder_weights=True):
         encoder = build_encoder(name, pretrained=load_encoder_weights)
 
     mean, std = get_mean_std(cfg)
+    if model_cfg.get("output", "ab") == "bins":
+        centers, weights = load_bins(model_cfg["bins_path"])
+        return BinUNetColorizer(encoder, mean, std, model_cfg["decoder_channels"], centers, weights,
+                                temperature=model_cfg["temperature"],
+                                freeze_encoder=model_cfg.get("freeze_encoder", False))
     return UNetColorizer(encoder, mean, std, model_cfg["decoder_channels"],
                          freeze_encoder=model_cfg.get("freeze_encoder", False))
 

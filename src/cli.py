@@ -5,6 +5,10 @@
     python -m src.cli tune    --task classification --method grid --config configs/cls_resnet50_finetune.yaml
     python -m src.cli predict --task classification --image bird.jpg --checkpoint best.pt --gradcam
     python -m src.cli analyze --task classification --checkpoint scratch.pt --compare resnet50.pt
+    python -m src.cli predict   --task colorization --image bird.jpg --checkpoint color_resnet50_unet_best.pt
+    python -m src.cli analyze   --task colorization --checkpoint color_resnet50_unet_best.pt --n-examples 8
+    python -m src.cli analyze   --task colorization --checkpoint bins.pt --compare l1.pt   (side-by-side grid)
+    python -m src.cli benchmark --task colorization --config configs/color_resnet50_unet.yaml
 
 Each task's commands are listed in TASKS (bottom of the file). Milestone 2 adds
 --task colorization and --task captioning (or its short name: caption).
@@ -20,23 +24,29 @@ import matplotlib
 matplotlib.use("Agg")  # save figures to files without opening windows
 
 import numpy as np
+import pandas as pd
 import torch
 from PIL import Image
+from torchvision import transforms as T
 
 from src.data.captions import Vocabulary
+from src.data.color import rgb_to_lab
 from src.data.cub_dataset import CUBDataset
 from src.data.dataloaders import build_color_dataloaders, build_dataloaders
 from src.data.transforms import denormalize, get_eval_transforms, get_mean_std
+from src.evaluation.color_metrics import evaluate_colorizer, gray_colorize, to_rgb
 from src.evaluation.metrics import evaluate, most_confused_pairs
 from src.models.captioner import build_captioner
 from src.models.classifier import build_model, load_checkpoint
-from src.models.colorizer import build_colorizer
+from src.models.colorizer import build_colorizer, load_colorizer
+from src.models.external_colorizers import load_zhang, zhang_colorize
 from src.models.feature_cache import build_caption_loaders
-from src.training.tasks import CaptioningTask, ColorizationTask
+from src.training.tasks import CaptioningTask, ColorBinsTask, ColorizationTask
 from src.training.trainer import run_epoch, train_model, train_two_stage
 from src.training.tuning import grid_search, random_search
 from src.utils.config import get_device, load_config, set_seed
 from src.utils.tracking import log_file, log_folder, log_metrics, start_run
+from src.visualization.color_plots import plot_species_scores, save_color_comparison, save_color_grid
 from src.visualization.curves import plot_training_curves
 from src.visualization.eda_plots import run_eda
 from src.visualization.gradcam import GradCAM, overlay, save_gradcam_figure, save_image_grid
@@ -102,7 +112,9 @@ def train_colorization(args, cfg):
     pairs = [val_set[i] for i in range(min(train_cfg["preview_images"], len(val_set)))]
     preview = (torch.stack([L for L, _ in pairs]), torch.stack([ab for _, ab in pairs]))
     preview_dir = os.path.join(cfg["output_dir"], "figures", "colorization", run_name)
-    task = ColorizationTask(preview, preview_dir, train_cfg["preview_every"])
+    # model.output "bins": colorization as classification over color bins (Step 3, second experiment).
+    task_class = ColorBinsTask if cfg["model"].get("output", "ab") == "bins" else ColorizationTask
+    task = task_class(preview, preview_dir, train_cfg["preview_every"])
 
     n_params = sum(p.numel() for p in model.parameters())
     n_decoder = sum(p.numel() for p in model.decoder_parameters())
@@ -125,10 +137,115 @@ def train_colorization(args, cfg):
         checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
         model.load_state_dict(checkpoint["model_state"])
         test_metrics = run_epoch(model, test_loader, task, device)
-        log_metrics({"test/l1": test_metrics["loss"], "best_epoch": checkpoint["epoch"]})
-        print(f"Best epoch {checkpoint['epoch']}, val L1 {checkpoint['val_loss']:.4f}, "
-              f"test L1 {test_metrics['loss']:.4f}")
+        # The L1 models' loss is the L1; the bins model logs its L1 separately as "l1".
+        test_l1 = test_metrics.get("l1", test_metrics["loss"])
+        log_metrics({"test/l1": test_l1, "best_epoch": checkpoint["epoch"]})
+        print(f"Best epoch {checkpoint['epoch']}, val L1 {checkpoint.get('val_l1', checkpoint['val_loss']):.4f}, "
+              f"test L1 {test_l1:.4f}")
         print(f"Checkpoint: {checkpoint_path}\nPreview grids: {preview_dir}")
+
+
+def colorize_items(model, dataset, indices, device):
+    """Colorize a few dataset items. Returns (L, predicted ab, real ab) on the CPU."""
+    items = [dataset[int(i)] for i in indices]
+    L = torch.stack([L for L, _ in items])
+    ab = torch.stack([ab for _, ab in items])
+    with torch.no_grad():
+        pred = model(L.to(device)).float().cpu()
+    return L, pred, ab
+
+
+def analyze_colorization(args, cfg):
+    """Test-set evaluation of one colorization checkpoint: PSNR, SSIM, MAE, colorfulness,
+    a per-image table, and figures (samples, best and worst 5, PSNR per species)."""
+    device = get_device()
+    model, model_cfg = load_colorizer(args.checkpoint, device)
+    model_name = file_stem(args.checkpoint)
+    out_dir = os.path.join(cfg["output_dir"], "analysis", model_name)
+    os.makedirs(out_dir, exist_ok=True)
+    class_names = load_class_names(cfg)
+
+    # The checkpoint's own config: same test images and preprocessing as in training.
+    _, _, test_loader = build_color_dataloaders(model_cfg)
+    test_set = test_loader.dataset
+    print(f"Evaluating {model_name} on {len(test_set)} test images...")
+    start = time.time()
+    summary, rows = evaluate_colorizer(model, test_loader, device)
+    minutes = (time.time() - start) / 60
+
+    # One row per test image (loader order = test_set order, because shuffle=False).
+    labels = np.array(test_set.hf_data["label"])[test_set.indices]
+    table = pd.DataFrame(rows)
+    table["species"] = [class_names[c] for c in labels]
+    table.to_csv(os.path.join(out_dir, "per_image.csv"), index_label="test_index")
+
+    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+    report = {"model": model_name, "test": summary,
+              "val_l1": checkpoint.get("val_l1", checkpoint["val_loss"]),
+              "val_loss": checkpoint["val_loss"], "best_epoch": checkpoint["epoch"],
+              "params_millions": sum(p.numel() for p in model.parameters()) / 1e6,
+              "eval_minutes": minutes}
+    with open(os.path.join(out_dir, "metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=1)
+
+    # Figures. Samples spread evenly over the test set (= over the species, which are in order).
+    samples = np.linspace(0, len(test_set) - 1, args.n_examples).astype(int)
+    save_color_grid(*colorize_items(model, test_set, samples, device),
+                    os.path.join(out_dir, "samples.png"), title=model_name,
+                    row_labels=[table.species[i] for i in samples])
+
+    order = table["psnr"].sort_values().index          # test indices, lowest PSNR first
+    for kind, indices in [("worst", order[:5]), ("best", order[::-1][:5])]:
+        row_labels = [f"{table.species[i]}\nPSNR {table.psnr[i]:.1f} dB" for i in indices]
+        save_color_grid(*colorize_items(model, test_set, indices, device),
+                        os.path.join(out_dir, f"{kind}5.png"),
+                        title=f"{model_name}: {kind} 5 by PSNR", row_labels=row_labels)
+
+    plot_species_scores(table.groupby("species")["psnr"].mean().to_dict(),
+                        os.path.join(out_dir, "species_psnr.png"))
+
+    if args.compare:   # the same sample birds colorized by a second colorization checkpoint
+        other, _ = load_colorizer(args.compare, device)
+        other_name = file_stem(args.compare)
+        L, pred, ab = colorize_items(model, test_set, samples, device)
+        _, other_pred, _ = colorize_items(other, test_set, samples, device)
+        save_color_comparison(L, [(other_name, other_pred), (model_name, pred)], ab,
+                              os.path.join(out_dir, f"compare_{other_name}.png"),
+                              row_labels=[table.species[i] for i in samples])
+
+    with start_run(model_cfg, "analyze_" + model_name):
+        log_metrics({f"test/{name}": value for name, value in summary.items()})
+        log_folder(out_dir)
+
+    print(f"Test: PSNR {summary['psnr']:.2f} dB, SSIM {summary['ssim']:.4f}, MAE {summary['mae']:.2f}, "
+          f"colorfulness {summary['colorfulness']:.1f} (real photos {summary['colorfulness_true']:.1f})")
+    print(f"Saved metrics.json, per_image.csv and figures to {out_dir}")
+
+
+def benchmark_colorization(args, cfg):
+    """Gray baseline and Zhang et al. (ECCV16, SIGGRAPH17) on our test set, with our metrics.
+    Our own models' numbers come from `analyze` (same test images, same metric code)."""
+    device = get_device()
+    _, _, test_loader = build_color_dataloaders(cfg)
+    methods = {"grayscale_baseline": gray_colorize}
+    for name in ["eccv16", "siggraph17"]:
+        methods["zhang_" + name] = zhang_colorize(load_zhang(name).to(device))
+
+    results = {}
+    with start_run(cfg, "benchmark_colorization"):
+        for name, colorize in methods.items():
+            print(f"Evaluating {name} on {len(test_loader.dataset)} test images...")
+            results[name], _ = evaluate_colorizer(colorize, test_loader, device)
+            log_metrics({f"{name}/{metric}": value for metric, value in results[name].items()})
+
+    path = os.path.join(cfg["output_dir"], "benchmark", "colorization.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(results, f, indent=1)
+    for name, m in results.items():
+        print(f"{name:<20} PSNR {m['psnr']:.2f}  SSIM {m['ssim']:.4f}  MAE {m['mae']:.2f}  "
+              f"colorfulness {m['colorfulness']:.1f} (real photos {m['colorfulness_true']:.1f})")
+    print(f"Saved to {path}")
 
 
 def tune_classification(args, cfg):
@@ -183,6 +300,34 @@ def predict_classification(args, cfg):
         title = f"{model_name}: {class_names[top_classes[0]]} ({top_probs[0]:.0%})"
         save_gradcam_figure(shown, cam, title, path)
         print(f"Saved Grad-CAM to {path}")
+
+
+def predict_colorization(args, cfg):
+    """Colorize one photo: it is converted to gray (its L channel), colorized, and saved as
+    gray | colorized | original. For a photo that is already black and white, gray | colorized."""
+    device = get_device()
+    model, model_cfg = load_colorizer(args.checkpoint, device)
+
+    # Resize only (no crop): the U-Net works at any size, so the whole photo is kept.
+    image = T.Resize(model_cfg["data"]["augment"]["eval_resize"])(Image.open(args.image).convert("RGB"))
+    lab = rgb_to_lab(image)                                          # [H, W, 3]
+    L = torch.from_numpy(lab[..., :1]).permute(2, 0, 1) / 100       # [1, H, W] in [0, 1], like the dataset
+    with torch.no_grad():
+        pred = model(L.unsqueeze(0).to(device))[0].float().cpu()
+
+    gray = to_rgb(L, gray_colorize(L.unsqueeze(0))[0])              # the input as the model sees it
+    colorized = to_rgb(L, pred)
+    panels = [(gray, "gray input"), (colorized, "colorized")]
+    already_gray = np.abs(lab[..., 1:]).max() < 2                   # no real color to compare with
+    if not already_gray:
+        panels.append((np.asarray(image) / 255, "original"))
+
+    out_dir = os.path.join(cfg["output_dir"], "predictions")
+    name = f"{file_stem(args.image)}_{file_stem(args.checkpoint)}"
+    save_image_grid(panels, os.path.join(out_dir, name + ".png"), columns=len(panels))
+    Image.fromarray((np.clip(colorized, 0, 1) * 255).round().astype(np.uint8)).save(
+        os.path.join(out_dir, name + "_colorized.png"))
+    print(f"Saved {name}.png (comparison) and {name}_colorized.png to {out_dir}")
 
 
 def analyze_classification(args, cfg):
@@ -327,8 +472,9 @@ def not_implemented(args, cfg):
 TASKS = {
     "classification": {"train": train_classification, "tune": tune_classification,
                        "predict": predict_classification, "analyze": analyze_classification},
-    "colorization": {"train": train_colorization},   # Step 3 adds "predict"
-    "captioning": {"train": train_captioning},       # Step 5 adds "predict"
+    "colorization": {"train": train_colorization, "analyze": analyze_colorization,
+                     "predict": predict_colorization, "benchmark": benchmark_colorization},
+    "captioning": {"train": train_captioning},       # Step 5 adds "predict" (and "benchmark")
 }
 # Short names that mean the same task (the brief's example uses --task caption).
 ALIASES = {"caption": "captioning"}
@@ -341,11 +487,12 @@ def main():
     eda = subparsers.add_parser("eda", help="data analysis, saves figures to outputs/figures/eda/")
     train = subparsers.add_parser("train", help="train a model")
     tune = subparsers.add_parser("tune", help="hyperparameter search")
-    predict = subparsers.add_parser("predict", help="predict the species of one image")
-    analyze = subparsers.add_parser("analyze", help="test-set error analysis with Grad-CAM figures")
+    predict = subparsers.add_parser("predict", help="run a trained model on one image")
+    analyze = subparsers.add_parser("analyze", help="test-set evaluation with figures")
+    benchmark = subparsers.add_parser("benchmark", help="compare with open-source models on the test set")
 
     # Arguments every command has
-    for sub in [eda, train, tune, predict, analyze]:
+    for sub in [eda, train, tune, predict, analyze, benchmark]:
         sub.add_argument("--task", default="classification", choices=list(TASKS) + list(ALIASES))
         sub.add_argument("--config", default="configs/base.yaml", help="path to a YAML config")
 
@@ -354,7 +501,8 @@ def main():
     predict.add_argument("--checkpoint", required=True, help="path to a saved model (.pt)")
     predict.add_argument("--gradcam", action="store_true", help="also save a Grad-CAM heatmap")
     analyze.add_argument("--checkpoint", required=True, help="path to a saved model (.pt)")
-    analyze.add_argument("--compare", help="a second checkpoint to compare Grad-CAM with, on the same images")
+    analyze.add_argument("--compare", help="a second checkpoint shown on the same images "
+                         "(classification: Grad-CAM; colorization: side-by-side colors)")
     analyze.add_argument("--n-examples", type=int, default=6, help="how many correct and how many wrong images to show")
 
     args = parser.parse_args()
