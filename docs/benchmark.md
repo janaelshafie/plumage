@@ -73,19 +73,19 @@ The images, the crop and the metric code are identical. The only adaptation is t
 | Grayscale baseline | – | 22.60 | 0.924 | 14.91 | 0.0 |
 | Zhang et al. ECCV16 | ImageNet, 1.3M | 21.85 | 0.915 | 15.02 | **39.6** |
 | Zhang et al. SIGGRAPH17 | ImageNet, 1.3M | 23.62 | 0.925 | 12.35 | 29.4 |
-| **ResNet-50 U-Net (ours, final)** | CUB, 5.4k | **24.40** | **0.930** | **11.34** | 24.5 |
+| ResNet-50 U-Net, L1 (ours) | CUB, 5.4k | **24.40** | **0.930** | **11.34** | 24.5 |
 | Scratch-CNN U-Net (ours) | CUB, 5.4k | 23.63 | 0.926 | 12.59 | 18.1 |
-| ResNet-50 U-Net, color bins (ours, experiment) | CUB, 5.4k | 22.66 | 0.919 | 13.46 | 38.9 |
+| **ResNet-50 U-Net, color bins (ours, final)** | CUB, 5.4k | 22.66 | 0.919 | 13.46 | **38.9** |
 
 SSIM and PSNR on images in [0, 1]; MAE on the 0–255 scale; colorfulness: Hasler & Süsstrunk (2003), closer to the real photos is better.
 
 ## Where the differences come from
 
-**Ours scores best on all three pixel metrics; ECCV16 is the only one as colorful as the real photos, and it scores below the gray baseline.** Even our scratch-CNN U-Net matches SIGGRAPH17 on PSNR. Three reasons:
+**Ours scores best on all three pixel metrics; ECCV16 is the only one as colorful as the real photos, and it scores below the gray baseline.** Even our scratch-CNN U-Net matches SIGGRAPH17 on PSNR. Our final color-bins model is as vivid as ECCV16 (38.9 vs 39.6) and 0.8 dB higher on PSNR. Three reasons:
 1. **Loss.** ECCV16 classifies into color bins and boosts rare, saturated colors, so its colors are as vivid as the real photos (39.6 vs 38.5), but a confident wrong color costs more PSNR than a dull one: it ends 0.75 dB **below** the gray baseline. Our L1 regression plays safe: the highest PSNR, but only 64% of the real colorfulness. SIGGRAPH17 also uses a regression loss and lands in between on both. On a sample of 32 test images (all albatrosses), ECCV16 painted grey albatrosses orange-brown.
 2. **Data.** They trained on 1.3M varied photos; we trained on 5.4k bird photos. Ours knows birds and their backgrounds (water, sky, branches); theirs knows far more objects.
 3. **Domain.** Our decoder was trained only on CUB, so its "safe" colors are the typical colors of birds and their backgrounds; theirs never saw CUB. The encoder's Milestone 1 fine-tuning is not the reason: our experiment with the plain ImageNet encoder scored the same (24.33 dB, report notes Step 3).
 
-**What this means.** PSNR, SSIM and MAE reward the safest colors, and colorfulness rewards the boldest; they rank ours, SIGGRAPH17 and ECCV16 in opposite orders. Our model is the most *accurate* on birds, not the most *vivid*. Judging which one looks more natural would need people to compare them, as Zhang et al. did with their colorization "Turing test".
+**What this means.** PSNR, SSIM and MAE reward the safest colors, and colorfulness rewards the boldest; they rank ours, SIGGRAPH17 and ECCV16 in opposite orders. Our L1 model is the most *accurate* on birds, not the most *vivid*. Judging which one looks more natural would need people to compare them, as Zhang et al. did with their colorization "Turing test".
 
 **Our color-bins experiment confirms the loss is the cause.** The same U-Net retrained with ECCV16's loss (color bins, rare colors weighted up) reaches colorfulness 38.9, as vivid as the real photos and as ECCV16, and drops to 22.66 dB, between ECCV16 and SIGGRAPH17. With the same architecture and data, the loss alone moves a model from one end of the trade-off to the other (details in the report notes, Step 3).
