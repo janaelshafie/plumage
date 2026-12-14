@@ -304,6 +304,9 @@ add final report
 ## Friday 18 December — everyone
 
 - [ ] Record the demo video (~3–5 min): Mohamed runs `demo`, then each person narrates ~1 minute on their own step.
+- **Who presents colorization** (agreed in the team):
+  - **Habiba:** the colorization model, including the final color-bins version: the U-Net, the two-stage training, and the color-bin output and rebalanced loss (`BinUNetColorizer`, `ColorBinsTask`, `src/data/color_bins.py`). Jana wrote the color-bins code in Step 3; Habiba presents it because it is her model with a different output and loss.
+  - **Jana:** the evaluation: the metrics (PSNR, SSIM, MAE, colorfulness), the test results, the best/worst and per-species analysis, both experiments (ImageNet vs CUB encoder, L1 vs color bins), the benchmark against Zhang et al., the choice of the final model, and `predict`.
 - [ ] Each person runs one README command on a fresh clone.
 - [ ] **Discussion rehearsal:** each person explains one step from the *other* track for ~5 minutes (Habiba and Jana explain captioning, Nouran and Abdallah explain colorization, Mohamed explains both). The discussion is individual and covers the whole project.
 - [ ] Mohamed uploads `TeamXX.zip` to the LMS: Drive link with all models, GitHub link, `README.md`, `requirements.txt`, report PDF, demo video.
