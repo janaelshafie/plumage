@@ -311,6 +311,92 @@ Curves: `outputs/figures/curves/<config>.png`. Preview grids: `outputs/figures/c
 - The colors are muted (see above): the main weakness of a regression loss for colorization.
 - In the first preview grids the epoch title was drawn over the column names; fixed after training.
 
+### Step 3 — Colorization evaluation, experiment, benchmark and predict (Jana)
+
+**What I did**
+- `src/evaluation/color_metrics.py`: PSNR, SSIM, MAE and colorfulness, and `evaluate_colorizer(colorize, loader, device)`, which measures **any** function that turns L into ab: our models, the grayscale baseline (`gray_colorize`, ab = 0 everywhere) and the Zhang et al. models all go through the same code. 5 tests in `tests/test_color_metrics.py`.
+- Val PSNR during training: `ColorizationTask.extra_val_metrics` logs `val/psnr` to MLflow every epoch. The best epoch is still chosen by val L1, the loss the model is trained on.
+- `analyze --task colorization --checkpoint <ckpt>`: test-set metrics (`metrics.json`), one row per test image (`per_image.csv`) and figures: 8 test birds spread over the species, the 5 best and 5 worst images by PSNR, and the mean PSNR of the 10 hardest and 10 easiest species. Everything is logged to MLflow as `analyze_<model>`.
+- `predict --task colorization --image <photo> --checkpoint <ckpt>`: converts the photo to gray (its L channel), colorizes it and saves `gray | colorized | original`, plus the colorized image alone. A photo that is already black and white gets `gray | colorized`. It needs only the colorization checkpoint.
+- `benchmark --task colorization`: the grayscale baseline and Zhang et al. ECCV16 and SIGGRAPH17 on our test set (`src/models/external_colorizers.py`).
+- Experiment config `configs/color_resnet50_imagenet_unet.yaml`: the ResNet-50 U-Net with the plain ImageNet encoder instead of our CUB fine-tuned one.
+- `notebooks/04_colorization_eval_kaggle.ipynb` runs the GPU parts on Kaggle.
+
+**The metrics.** Every metric compares two RGB images built from the **same L** (the gray input): one with the predicted ab, one with the real ab. The brightness is identical, so every difference comes from the colors.
+
+| Metric | What it measures | Better |
+|---|---|---|
+| PSNR (dB) | Pixel error on a log scale: 10·log10(1 / mean squared error), images in [0, 1]. +3 dB ≈ half the squared error. | Higher |
+| SSIM | Local brightness, contrast and structure compared in small windows; closer to what a person notices than pixel error. Up to 1. | Higher |
+| MAE | Mean absolute error per pixel and RGB channel, on the 0–255 scale. | Lower |
+| Colorfulness | Hasler & Süsstrunk (2003): spread and offset of the red–green and yellow–blue opponent channels. 0 = gray. | Close to the real photos |
+
+- PSNR and SSIM stay high even for the gray baseline, because the lightness, which carries most of the image, is given. So the gap between a model and the **grayscale baseline** is the number to look at, not the PSNR on its own.
+- PSNR and MAE reward "safe" colors: when a region could be red or blue, a dull color in between has a lower average error than a confident wrong guess. Colorfulness catches that: a model that plays safe has a much lower colorfulness than the real photos.
+- PSNR is capped at 60 dB (an invisible error). Without the cap, the 4 grayscale test photos would give the grayscale baseline an infinite PSNR and an infinite average.
+
+**Results** (test set, 5,794 images, 224×224 center crop)
+
+| Model | Params | Val L1 | Test PSNR (dB) | SSIM | MAE | Colorfulness |
+|---|---|---|---|---|---|---|
+| Real photos | – | – | – | – | – | 38.5 |
+| Grayscale baseline (ab = 0) | – | – | 22.60 | 0.924 | 14.91 | 0.0 |
+| Scratch-CNN U-Net | 7.9M | 0.0696 | 23.63 | 0.926 | 12.59 | 18.1 |
+| ResNet-50 U-Net, ImageNet encoder (experiment) | 32.5M | 0.0627 | 24.33 | 0.930 | 11.37 | 24.8 |
+| **ResNet-50 U-Net, CUB encoder** | 32.5M | 0.0625 | 24.40 | 0.930 | 11.34 | 24.5 |
+
+- **Both models beat the grayscale baseline:** the ResNet-50 U-Net by **+1.80 dB** PSNR and 3.6 points of MAE, the scratch-CNN U-Net by +1.03 dB. SSIM barely moves (0.924 → 0.930) because the structure comes from the L channel, which every model is given.
+- **The pretrained encoder helps:** the ResNet-50 U-Net is 0.8 dB better than the scratch one and better on 65% of the test images. It is also more colorful (24.5 vs 18.1): the scratch model plays even safer.
+- **Both are much duller than the real photos** (colorfulness 24.5 and 18.1 vs 38.5): see the best/worst analysis below.
+- Training (Habiba, Step 2, Colab T4): about 24 min for the ResNet-50 U-Net; the ImageNet experiment took about 22 min on a Kaggle T4. Evaluating the test set takes about 3 min on a GPU, 30 min on a CPU (the Lab → RGB conversion and SSIM run on the CPU).
+
+![Scratch-CNN U-Net on 8 test birds](figures/color_samples_scratch.png)
+
+**Experiment: does Milestone 1 help colorization?** The ResNet-50 U-Net was trained a second time with the only change being the encoder's starting weights: plain ImageNet instead of our CUB fine-tuned Milestone 1 encoder (same decoder, data, two-stage schedule and 20 epochs).
+
+| Encoder start | Val L1 | Best epoch | Test PSNR | SSIM | MAE | Colorfulness |
+|---|---|---|---|---|---|---|
+| ImageNet (plain) | 0.0627 | 17 | 24.33 | 0.930 | 11.37 | 24.8 |
+| CUB fine-tuned (Milestone 1) | 0.0625 | 20 | 24.40 | 0.930 | 11.34 | 24.5 |
+
+**Answer: no measurable difference.** The val L1 gap (0.0002) is ten times smaller than the noise level of one run on 600 val images (about 0.002), and the test PSNR gap is 0.08 dB. Per image, the CUB encoder wins on 52% of the test images; the two models differ by more than 1 dB on 40% of the images, but in both directions, so it averages out.
+
+Why: the Milestone 1 fine-tuning taught the encoder to **tell species apart** (fine details of shape and pattern). Colorization needs to know **what each region is** (sky, water, branch, plumage) to choose a color, which plain ImageNet features already know. The decoder is also trained from scratch and the encoder is unfrozen in stage 2 in both runs, so both end up adapted to the colorization task anyway. The Milestone 1 knowledge carries over without hurting, but it doesn't add anything for this task.
+
+![ImageNet-encoder experiment: training curves](figures/color_resnet50_imagenet_unet.png)
+
+**Best and worst images, and the hardest species** (`docs/figures/color_*.png`)
+![Worst 5](figures/color_worst5_resnet50.png)
+![PSNR per species](figures/color_species_psnr_resnet50.png)
+
+- **The ResNet-50 model's colors are 64% as vivid as the real photos** (colorfulness 24.5 vs 38.5): the "safe colors" effect of the L1 loss that Habiba saw in the val previews, now measured on all 5,794 test images.
+- **The worst 5 images (PSNR 9–12 dB) are all very saturated scenes:** an iridescent Green Violetear on a yellow-green background, a Great Crested Flycatcher and a Cedar Waxwing on yellow and orange backgrounds, a Pied-billed Grebe on orange water, a Rufous Hummingbird on a blue sky. The model paints all of them in neutral beige and grey. A strong background color covers most of the pixels, so it costs the most PSNR, and the gray input gives no hint of it (an orange and a blue background can have the same lightness).
+- **The hardest species are the most colorful ones:** Scarlet Tanager (about 19.9 dB), Rufous and Ruby-throated Hummingbirds, Magnolia, Blue-winged, Prothonotary and Cape May Warblers, Indigo Bunting, Hooded and Baltimore Orioles (all about 20–21 dB).
+- **The easiest species are white and grey seabirds over water or sky:** Pacific Loon (about 30.4 dB), Ivory, Slaty-backed, Glaucous-winged, Western and Ring-billed Gulls, Northern Fulmar, Red-legged Kittiwake, Forster's Tern, Pomarine Jaeger (all above 28 dB). Their real colors are close to gray, so "safe" colors are almost right.
+- So yes, bright species are much harder, by about 10 dB between the two ends. This matches the colorfulness gap: the model is good at the common, muted colors (sky, water, brown and grey plumage) and avoids the rare, saturated ones (red, yellow, blue, iridescent green) that identify many species.
+
+**Benchmark** (details in `docs/benchmark.md`, colorization section)
+
+| Model | Test PSNR | SSIM | MAE | Colorfulness |
+|---|---|---|---|---|
+| Grayscale baseline | 22.60 | 0.924 | 14.91 | 0.0 |
+| Zhang et al. ECCV16 | 21.85 | 0.915 | 15.02 | 39.6 |
+| Zhang et al. SIGGRAPH17 | 23.62 | 0.925 | 12.35 | 29.4 |
+| **ResNet-50 U-Net (ours)** | **24.40** | **0.930** | **11.34** | 24.5 |
+
+- **Ours has the best PSNR, SSIM and MAE**, 0.8 dB above SIGGRAPH17, even though their models trained on 1.3M ImageNet photos and ours on 5.4k bird photos. Ours specializes in birds and their usual backgrounds.
+- **ECCV16 is the most colorful (39.6, as vivid as the real photos) but scores below the gray baseline.** Its class-rebalanced loss pushes toward bright colors on purpose; when the bright color is wrong (grey albatrosses painted orange-brown), it costs more than a dull guess.
+- **SIGGRAPH17 sits in between** (regression loss like ours, but more colorful: 29.4 vs 24.5).
+- So the pixel metrics rank models by "safe" colors, and colorfulness ranks them the other way. Neither alone says which looks better; that needs people to look (the original Zhang et al. paper used a human "Turing test").
+
+
+**Final model: ResNet-50 U-Net with our CUB fine-tuned encoder** (`color_resnet50_unet_best.pt`). It has the lowest **val L1** (0.0625; chosen on val, like Milestone 1: the test numbers are only reported). The ImageNet-encoder version is within noise of it, so it is kept: all three tasks then start from the same Milestone 1 encoder (classification trained it, captioning uses it frozen, colorization fine-tunes it).
+
+**Problems**
+- The first version of `save_color_grid` drew each row label three times (once per column), and the extra width for the labels was computed but not used. Fixed.
+- Zhang et al.'s code imports IPython, which isn't in our environment; the import error was first reported as "code missing". `load_zhang` now only says that when the folder is really missing, and `ipython` is in `requirements.txt`.
+- On a CPU, the Zhang et al. models take about 1 s per image (over 3 hours for the test set), and our metrics about 0.2 s per image, because Lab → RGB and SSIM run on the CPU. The benchmark and the experiment run on Kaggle.
+
 ### Step 4 — Caption decoders and training (Nouran)
 
 **What I did**
