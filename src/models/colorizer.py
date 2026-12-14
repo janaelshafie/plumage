@@ -125,6 +125,7 @@ class BinUNetColorizer(UNetColorizer):
     src/data/color_bins.py): the head gives a score for each of the Q color bins.
 
     bin_logits(L): [B, Q, H/4, W/4] scores, used by the loss (ColorBinsTask)
+    logits_to_ab:  those scores -> ab at the image size
     forward(L):    ab [B, 2, H, W] like UNetColorizer (annealed mean, upsampled), so
                    evaluation, predict and the previews work unchanged
     """
@@ -142,9 +143,13 @@ class BinUNetColorizer(UNetColorizer):
         # Average the 224² features down to 56², like the target colors in the loss.
         return self.head(downsample(self.features(L)))
 
+    def logits_to_ab(self, logits, size):
+        """Bin scores -> ab (annealed mean), upsampled to the image size [H, W]."""
+        ab = annealed_mean(logits, self.centers, self.temperature)
+        return F.interpolate(ab, size=size, mode="bilinear", align_corners=False)
+
     def forward(self, L):
-        ab = annealed_mean(self.bin_logits(L), self.centers, self.temperature)
-        return F.interpolate(ab, size=L.shape[-2:], mode="bilinear", align_corners=False)
+        return self.logits_to_ab(self.bin_logits(L), L.shape[-2:])
 
 
 def build_colorizer(cfg, load_encoder_weights=True):

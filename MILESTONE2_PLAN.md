@@ -304,6 +304,9 @@ add final report
 ## Friday 18 December — everyone
 
 - [ ] Record the demo video (~3–5 min): Mohamed runs `demo`, then each person narrates ~1 minute on their own step.
+- **Who presents colorization** (agreed in the team):
+  - **Habiba:** the colorization model, including the final color-bins version: the U-Net, the two-stage training, and the color-bin output and rebalanced loss (`BinUNetColorizer`, `ColorBinsTask`, `src/data/color_bins.py`). Jana wrote the color-bins code in Step 3; Habiba presents it because it is her model with a different output and loss.
+  - **Jana:** the evaluation: the metrics (PSNR, SSIM, MAE, colorfulness), the test results, the best/worst and per-species analysis, both experiments (ImageNet vs CUB encoder, L1 vs color bins), the benchmark against Zhang et al., the choice of the final model, and `predict`.
 - [ ] Each person runs one README command on a fresh clone.
 - [ ] **Discussion rehearsal:** each person explains one step from the *other* track for ~5 minutes (Habiba and Jana explain captioning, Nouran and Abdallah explain colorization, Mohamed explains both). The discussion is individual and covers the whole project.
 - [ ] Mohamed uploads `TeamXX.zip` to the LMS: Drive link with all models, GitHub link, `README.md`, `requirements.txt`, report PDF, demo video.
@@ -347,12 +350,12 @@ add final report
 ### Jana → Mohamed
 - Date: Mon 14 Dec
 - Notes:
-  - **Final colorization model:** `color_resnet50_unet_best.pt`: Habiba's ResNet-50 U-Net with our CUB encoder (Drive link in Habiba → Jana). Lowest val L1 (0.0625). Test: PSNR 24.40 dB, SSIM 0.930, MAE 11.34, colorfulness 24.5 (real photos 38.5).
+  - **Final colorization model:** `color_resnet50_imagenet_bins_best.pt` (on the Drive): Habiba's ResNet-50 U-Net trained with Zhang et al.'s color-bin loss instead of L1, chosen for its colors. Test: PSNR 22.66 dB, SSIM 0.919, MAE 13.46, colorfulness 38.9 (real photos 38.5). Why it was chosen over the L1 models is in the report notes (Step 3, final model).
+  - **Most accurate by pixels:** `color_resnet50_unet_best.pt` (L1, CUB encoder; Drive link in Habiba → Jana): 24.40 dB, but dull colors (colorfulness 24.5).
   - **Experiment checkpoint** (not needed for the demo): `color_resnet50_imagenet_unet_best.pt` on the Drive. Same scores within noise, so Milestone 1 training neither helps nor hurts colorization.
-  - **Predict:** `python -m src.cli predict --task colorization --image bird.jpg --checkpoint outputs/checkpoints/color_resnet50_unet_best.pt` saves `<image>_<checkpoint>.png` (`gray | colorized | original`; no original panel for a black-and-white photo) and `<image>_<checkpoint>_colorized.png` to `outputs/predictions/`. It needs only that checkpoint. For `demo`, the core is in `predict_colorization` in `src/cli.py`: `load_colorizer` → resize (no crop) → `rgb_to_lab` → L/100 → model → `to_rgb(L, ab)`.
+  - **Predict:** `python -m src.cli predict --task colorization --image bird.jpg --checkpoint outputs/checkpoints/color_resnet50_imagenet_bins_best.pt` saves `<image>_<checkpoint>.png` (`gray | colorized | original`; no original panel for a black-and-white photo) and `<image>_<checkpoint>_colorized.png` to `outputs/predictions/`. It needs only that checkpoint. For `demo`, the core is in `predict_colorization` in `src/cli.py`: `load_colorizer` → resize (no crop) → `rgb_to_lab` → L/100 → model → `to_rgb(L, ab)`.
   - **Other commands:** `analyze --task colorization --checkpoint <ckpt>` (test metrics and figures in `outputs/analysis/<checkpoint>/`, about 3 min on a GPU, 30 min on a CPU) and `benchmark --task colorization` (gray baseline and Zhang et al.; needs `git clone https://github.com/richzhang/colorization external/colorization`, which is in `.gitignore`).
-  - **Color-bins experiment** (`color_resnet50_imagenet_bins_best.pt` on the Drive): Zhang et al.'s loss instead of L1 fixes the dull colors (colorfulness 38.9, real photos 38.5) at 22.66 dB PSNR. It works with the same `predict` command if the demo should show vivid colors; it paints color onto some grey birds.
-  - **Benchmark:** ours 24.40 dB, Zhang et al. SIGGRAPH17 23.62, ECCV16 21.85, gray baseline 22.60. Ours is the most accurate but the least colorful of the three (ECCV16 39.6, SIGGRAPH17 29.4). Full table and reasons in `docs/benchmark.md`.
+  - **Benchmark:** PSNR: our L1 model 24.40 dB, Zhang et al. SIGGRAPH17 23.62, our final bins model 22.66, gray baseline 22.60, ECCV16 21.85. Colorfulness: ECCV16 39.6, our bins model 38.9, SIGGRAPH17 29.4, our L1 model 24.5 (real photos 38.5). Full table and reasons in `docs/benchmark.md`.
   - **For the report:** results, experiment, best/worst and per-species findings, benchmark summary and final model are in `docs/report_notes.md` (Milestone 2, Step 3). Figures: `docs/figures/color_*.png`. The MLflow runs (`color_resnet50_imagenet_unet`, `analyze_*`, `benchmark_colorization`) are in `mlflow.db`.
   - `notebooks/04_colorization_eval_kaggle.ipynb` reruns everything on Kaggle (GPU T4, Internet on, a dataset with the two checkpoints) in about 50 min.
 

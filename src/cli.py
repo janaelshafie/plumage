@@ -5,9 +5,9 @@
     python -m src.cli tune    --task classification --method grid --config configs/cls_resnet50_finetune.yaml
     python -m src.cli predict --task classification --image bird.jpg --checkpoint best.pt --gradcam
     python -m src.cli analyze --task classification --checkpoint scratch.pt --compare resnet50.pt
-    python -m src.cli predict   --task colorization --image bird.jpg --checkpoint color_resnet50_unet_best.pt
-    python -m src.cli analyze   --task colorization --checkpoint color_resnet50_unet_best.pt --n-examples 8
-    python -m src.cli analyze   --task colorization --checkpoint bins.pt --compare l1.pt   (side-by-side grid)
+    python -m src.cli predict   --task colorization --image bird.jpg --checkpoint color_resnet50_imagenet_bins_best.pt
+    python -m src.cli analyze   --task colorization --checkpoint color_resnet50_imagenet_bins_best.pt --n-examples 8
+    python -m src.cli analyze   --task colorization --checkpoint <model>.pt --compare <other>.pt   (side by side)
     python -m src.cli benchmark --task colorization --config configs/color_resnet50_unet.yaml
 
 Each task's commands are listed in TASKS (bottom of the file). Milestone 2 adds
@@ -190,9 +190,10 @@ def analyze_colorization(args, cfg):
 
     # Figures. Samples spread evenly over the test set (= over the species, which are in order).
     samples = np.linspace(0, len(test_set) - 1, args.n_examples).astype(int)
-    save_color_grid(*colorize_items(model, test_set, samples, device),
-                    os.path.join(out_dir, "samples.png"), title=model_name,
-                    row_labels=[table.species[i] for i in samples])
+    sample_labels = [table.species[i] for i in samples]
+    L, pred, ab = colorize_items(model, test_set, samples, device)
+    save_color_grid(L, pred, ab, os.path.join(out_dir, "samples.png"), title=model_name,
+                    row_labels=sample_labels)
 
     order = table["psnr"].sort_values().index          # test indices, lowest PSNR first
     for kind, indices in [("worst", order[:5]), ("best", order[::-1][:5])]:
@@ -207,11 +208,10 @@ def analyze_colorization(args, cfg):
     if args.compare:   # the same sample birds colorized by a second colorization checkpoint
         other, _ = load_colorizer(args.compare, device)
         other_name = file_stem(args.compare)
-        L, pred, ab = colorize_items(model, test_set, samples, device)
         _, other_pred, _ = colorize_items(other, test_set, samples, device)
         save_color_comparison(L, [(other_name, other_pred), (model_name, pred)], ab,
                               os.path.join(out_dir, f"compare_{other_name}.png"),
-                              row_labels=[table.species[i] for i in samples])
+                              row_labels=sample_labels)
 
     with start_run(model_cfg, "analyze_" + model_name):
         log_metrics({f"test/{name}": value for name, value in summary.items()})

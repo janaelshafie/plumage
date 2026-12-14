@@ -344,7 +344,8 @@ Curves: `outputs/figures/curves/<config>.png`. Preview grids: `outputs/figures/c
 | Grayscale baseline (ab = 0) | – | – | 22.60 | 0.924 | 14.91 | 0.0 |
 | Scratch-CNN U-Net | 7.9M | 0.0696 | 23.63 | 0.926 | 12.59 | 18.1 |
 | ResNet-50 U-Net, ImageNet encoder (experiment) | 32.5M | 0.0627 | 24.33 | 0.930 | 11.37 | 24.8 |
-| **ResNet-50 U-Net, CUB encoder** | 32.5M | 0.0625 | 24.40 | 0.930 | 11.34 | 24.5 |
+| ResNet-50 U-Net, CUB encoder | 32.5M | 0.0625 | 24.40 | 0.930 | 11.34 | 24.5 |
+| **ResNet-50 U-Net, color bins (final)** | 32.5M | 0.0769 | 22.66 | 0.919 | 13.46 | **38.9** |
 
 - **Both models beat the grayscale baseline:** the ResNet-50 U-Net by **+1.80 dB** PSNR and 3.6 points of MAE, the scratch-CNN U-Net by +1.03 dB. SSIM barely moves (0.924 → 0.930) because the structure comes from the L channel, which every model is given.
 - **The pretrained encoder helps:** the ResNet-50 U-Net is 0.8 dB better than the scratch one and better on 65% of the test images. It is also more colorful (24.5 vs 18.1): the scratch model plays even safer.
@@ -410,15 +411,20 @@ Why: the Milestone 1 fine-tuning taught the encoder to **tell species apart** (f
 | Grayscale baseline | 22.60 | 0.924 | 14.91 | 0.0 |
 | Zhang et al. ECCV16 | 21.85 | 0.915 | 15.02 | 39.6 |
 | Zhang et al. SIGGRAPH17 | 23.62 | 0.925 | 12.35 | 29.4 |
-| **ResNet-50 U-Net (ours)** | **24.40** | **0.930** | **11.34** | 24.5 |
+| ResNet-50 U-Net, L1 (ours) | **24.40** | **0.930** | **11.34** | 24.5 |
+| **ResNet-50 U-Net, color bins (ours, final)** | 22.66 | 0.919 | 13.46 | 38.9 |
 
-- **Ours has the best PSNR, SSIM and MAE**, 0.8 dB above SIGGRAPH17, even though their models trained on 1.3M ImageNet photos and ours on 5.4k bird photos. Ours specializes in birds and their usual backgrounds.
+- **Our L1 model has the best PSNR, SSIM and MAE**, 0.8 dB above SIGGRAPH17, even though their models trained on 1.3M ImageNet photos and ours on 5.4k bird photos. Ours specializes in birds and their usual backgrounds.
 - **ECCV16 is the most colorful (39.6, as vivid as the real photos) but scores below the gray baseline.** Its class-rebalanced loss pushes toward bright colors on purpose; when the bright color is wrong (grey albatrosses painted orange-brown), it costs more than a dull guess.
 - **SIGGRAPH17 sits in between** (regression loss like ours, but more colorful: 29.4 vs 24.5).
+- **Our final color-bins model** is as vivid as ECCV16 (38.9 vs 39.6) with a higher PSNR (22.66 vs 21.85), trained on 5.4k bird photos instead of 1.3M ImageNet photos.
 - So the pixel metrics rank models by "safe" colors, and colorfulness ranks them the other way. Neither alone says which looks better; that needs people to look (the original Zhang et al. paper used a human "Turing test").
 
 
-**Final model: ResNet-50 U-Net with our CUB fine-tuned encoder** (`color_resnet50_unet_best.pt`). It has the lowest **val L1** (0.0625; chosen on val, like Milestone 1: the test numbers are only reported). The ImageNet-encoder version is within noise of it, so it is kept: all three tasks then start from the same Milestone 1 encoder (classification trained it, captioning uses it frozen, colorization fine-tunes it). The color-bins model is not chosen: it was trained with a different loss, so val L1 doesn't compare them fairly, and it scores lower on every pixel metric. It is the better choice when vivid colors matter more than pixel accuracy (`color_resnet50_imagenet_bins_best.pt` on the Drive).
+**Final model: the color-bins ResNet-50 U-Net** (`color_resnet50_imagenet_bins_best.pt`). The goal of colorization is believable colors, and it is the only one of our models whose colors are as vivid as the real photos (colorfulness 38.9 vs 38.5; the L1 models reach 18–25). Its yellow warblers come out yellow and its backgrounds green and blue where the L1 models stay beige and grey.
+- **Why not by val L1, as in Milestone 1:** the L1 models are trained to minimize exactly that number, so it would always pick them. Val L1, PSNR and MAE all reward the dull "safe" colors that we set out to fix.
+- **The cost, reported honestly:** 1.7 dB lower PSNR than the same U-Net with L1 (22.66 vs 24.33), and on grey or white birds it sometimes invents colors (the yellow-headed kittiwake above). The L1 ResNet-50 U-Net with the CUB encoder (24.40 dB) stays the best model by pixel accuracy.
+- It uses the plain ImageNet encoder; our experiment showed the CUB encoder makes no measurable difference for colorization.
 
 **Problems**
 - The first version of `save_color_grid` drew each row label three times (once per column), and the extra width for the labels was computed but not used. Fixed.
