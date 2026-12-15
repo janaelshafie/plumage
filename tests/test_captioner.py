@@ -176,8 +176,15 @@ def test_captioning_trains_one_epoch(decoder, vocab, tmp_path, monkeypatch):
         history, path = train_model(model, train_loader, val_loader, cfg, "test", task=CaptioningTask(vocab, 25))
     finally:
         mlflow.end_run()
-    assert sorted(history) == ["train_acc", "train_loss", "val_acc", "val_loss"]
+    assert sorted(history) == ["train_acc", "train_loss", "val_acc", "val_bleu4", "val_loss"]
+    assert 0 <= history["val_bleu4"][0] <= 1
     assert torch.load(path, weights_only=False)["epoch"] == 1
+
+
+def test_captioning_task_can_pick_the_best_model_by_bleu4(vocab):
+    assert (CaptioningTask(vocab, 25).monitor, CaptioningTask(vocab, 25).mode) == ("loss", "min")
+    task = CaptioningTask(vocab, 25, monitor="bleu4")
+    assert (task.monitor, task.mode) == ("bleu4", "max")
 
 
 def test_caption_configs_load():

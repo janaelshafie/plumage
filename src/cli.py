@@ -447,7 +447,8 @@ def train_captioning(args, cfg):
     train_cfg = cfg["train"]
     task = CaptioningTask(vocab, cfg["captions"]["max_len"],
                           label_smoothing=train_cfg.get("label_smoothing", 0.1),
-                          grad_clip=train_cfg.get("grad_clip", 5.0))
+                          grad_clip=train_cfg.get("grad_clip", 5.0),
+                          monitor=train_cfg.get("monitor", "loss"))     # "loss" or "bleu4"
 
     with start_run(cfg, run_name):
         history, checkpoint_path = train_model(model, train_loader, val_loader, cfg, run_name, task=task)

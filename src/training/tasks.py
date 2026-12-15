@@ -71,18 +71,23 @@ class CaptioningTask(Task):
     pushed to be 100% sure of one word, because the 10 captions of an image use different words).
     Gradients are clipped, which keeps the LSTM from blowing up.
 
-    Best model = lowest val loss. The loss and `acc` are per WORD (<pad> not counted); the loss is the
-    plain cross-entropy for train and val, so the two curves can be compared, and exp(loss) is the perplexity.    """
+    The loss and `acc` are per WORD (<pad> not counted); the loss is the plain cross-entropy for train
+    and val, so the two curves can be compared, and exp(loss) is the perplexity.
 
-    monitor = "loss"
-    mode = "min"
+    Val BLEU-4 (Step 5) is measured every epoch on greedy captions of all val images.
+    monitor: which val number picks the best model and stops early: "loss" (lowest, the default)
+    or "bleu4" (highest). The loss checks single next words with the real previous words given;
+    BLEU-4 checks the captions the model really writes, which is what we care about in the end.
+    """
 
-    def __init__(self, vocab, max_len, label_smoothing=0.1, grad_clip=5.0, n_samples=5):
+    def __init__(self, vocab, max_len, label_smoothing=0.1, grad_clip=5.0, n_samples=5, monitor="loss"):
         self.vocab = vocab
         self.max_len = max_len
         self.label_smoothing = label_smoothing
         self.grad_clip = grad_clip
         self.n_samples = n_samples
+        self.monitor = monitor
+        self.mode = "max" if monitor == "bleu4" else "min"
         self.epoch = 0
 
     def compute_loss(self, model, batch, device):
@@ -106,21 +111,21 @@ class CaptioningTask(Task):
         nn.utils.clip_grad_norm_(model.parameters(), self.grad_clip)
 
     def extra_val_metrics(self, model, loader, device):
-        """No score here: it writes a few val captions with greedy decoding and saves them to MLflow
-        (so we can SEE the model learning). Returns {} because there is no number to add."""
+        """Greedy captions for every val image -> val BLEU-4 against all their references.
+        A few of them are also printed and saved to MLflow, so we can SEE the model learning."""
+        # Imported here so training code doesn't need pycocoevalcap at import time.
+        from src.evaluation.caption_metrics import bleu4, generate_captions
+
         self.epoch += 1
         data = loader.dataset
-        picks = np.linspace(0, len(data.features) - 1, self.n_samples).astype(int)   # spread over the val set
-        model.eval()
-        with torch.no_grad():
-            ids, _ = model.generate(data.features[picks].float().to(device), self.max_len)
-        lines = []
-        for row, i in zip(ids.tolist(), picks):
-            lines.append(f"val image {i}\n  generated: {self.vocab.decode(row)}\n  reference: {data.captions[i][0]}")
+        generated = generate_captions(model, data.features, self.vocab, self.max_len, device)
+
+        picks = np.linspace(0, len(generated) - 1, self.n_samples).astype(int)      # spread over the val set
+        lines = [f"val image {i}\n  generated: {generated[i]}\n  reference: {data.captions[i][0]}" for i in picks]
         text = "\n\n".join(lines)
         print(text)
         log_text(text, f"sample_captions/epoch_{self.epoch:02d}.txt")
-        return {}
+        return {"bleu4": bleu4(generated, data.captions)}
 
 
 class ColorizationTask(Task):
