@@ -73,11 +73,31 @@ def extract_features(cfg, split, encoder, transform, device):
     use_amp = device.type == "cuda"
     for images, references in tqdm(loader, desc=f"features/{split}"):
         with torch.autocast(device.type, enabled=use_amp):
-            feature_map = encoder.forward_features(images.to(device))          # [B, C, 7, 7]
-        # [B, C, 7, 7] -> [B, 49, C]: one C-dimensional vector per image region.
-        features.append(feature_map.flatten(2).transpose(1, 2).half().cpu())
+            regions = encode_regions(encoder, images.to(device))
+        features.append(regions.half().cpu())
         captions.extend(references)
     return {"features": torch.cat(features), "captions": captions}
+
+
+def encode_regions(encoder, images):
+    """Images [B, 3, 224, 224] -> region features [B, 49, C]: one C-dimensional vector per image region."""
+    feature_map = encoder.forward_features(images)                             # [B, C, 7, 7]
+    return feature_map.flatten(2).transpose(1, 2)
+
+
+def load_frozen_encoder(cfg, device):
+    """The Milestone 1 encoder named in model.encoder_checkpoint (eval mode) and the transform for its images.
+
+    The encoder's OWN config decides the normalization (ImageNet for ResNet-50, CUB for the scratch CNN).
+    Used for the cache and by `predict`, so a new photo is prepared exactly like the cached images.
+    """
+    checkpoint_path = cfg["model"]["encoder_checkpoint"]
+    if not os.path.exists(checkpoint_path):
+        raise FileNotFoundError(
+            f"{checkpoint_path} not found. Download the Milestone 1 checkpoint from the team Drive "
+            f"into outputs/checkpoints/ (see the README).")
+    model, encoder_cfg = load_checkpoint(checkpoint_path, device)
+    return model.encoder.eval(), get_eval_transforms(encoder_cfg)
 
 
 def ensure_features(cfg):
@@ -87,17 +107,8 @@ def ensure_features(cfg):
         print("Cached features found, skipping the encoder.")
         return
 
-    checkpoint_path = cfg["model"]["encoder_checkpoint"]
-    if not os.path.exists(checkpoint_path):
-        raise FileNotFoundError(
-            f"{checkpoint_path} not found. Download the Milestone 1 checkpoint from the team Drive "
-            f"into outputs/checkpoints/ (see the README).")
-
     device = get_device()
-    model, encoder_cfg = load_checkpoint(checkpoint_path, device)
-    encoder = model.encoder.eval()
-    # The encoder's OWN config decides the normalization (ImageNet for ResNet-50, CUB for the scratch CNN).
-    transform = get_eval_transforms(encoder_cfg)
+    encoder, transform = load_frozen_encoder(cfg, device)
 
     for split in missing:
         data = extract_features(cfg, split, encoder, transform, device)
