@@ -5,19 +5,19 @@ Both have the same interface, so the trainer, the metrics and `predict` work wit
         features:    [B, 49, C]  cached encoder features (C = 2048 for ResNet-50, 512 for the scratch CNN)
         captions_in: [B, T]      <bos> w1 ... wn   (teacher forcing: the REAL previous words are the input)
         logits[:, t] are the scores for the word that comes after captions_in[:, t].
-    generate(features, max_len) -> (ids [B, L], attention [B, L, 49] or None)
-        greedy decoding: start from <bos>, feed back the most likely word, stop at <eos> or max_len.
+    generate(features, max_len, method="greedy", beam_size=3) -> (ids [B, L], attention [B, L, 49] or None)
+        greedy: start from <bos>, feed back the most likely word, stop at <eos> or max_len.
+        beam:   keep the beam_size best partial captions at every step (see beam_search below).
         ids hold the words and the <eos>, then <pad>. Call model.eval() first.
         attention: for the LSTM, the weight on each of the 49 regions for every generated word
         (Step 5 plots it); the Transformer returns None.
-
-Step 5 adds beam search through generate(..., method="beam", beam_size=k).
 """
 
 import math
 
 import torch
 import torch.nn as nn
+from torch.nn.utils.rnn import pad_sequence
 
 from src.data.captions import BOS, EOS, PAD, Vocabulary
 
@@ -41,6 +41,88 @@ def block_special_words(logits):
     logits[:, PAD] = float("-inf")
     logits[:, BOS] = float("-inf")
     return logits
+
+
+# ----------------------------------------------------------------------------------------------
+# Beam search (Step 5), shared by both decoders
+# ----------------------------------------------------------------------------------------------
+
+def beam_search(step, state, beam_size, max_len, length_penalty=1.0):
+    """Beam search for ONE image.
+
+    Greedy decoding commits to the best word at every step and can never take it back. Beam search
+    keeps the `beam_size` best partial captions ("beams") instead: at each step every beam is
+    extended by every word, and only the beam_size best of all those candidates survive.
+    A beam's score is the sum of the log-probabilities of its words.
+
+    A candidate that ends with <eos> is finished and leaves the beam, so the beam gets one smaller
+    (as in the Show, Attend and Tell code). Search stops when beam_size captions are finished or
+    after max_len words + <eos>.
+
+    Length normalization: every word adds a negative log-probability, so a raw sum always prefers
+    SHORT captions. Finished captions are compared by score / length ** length_penalty instead
+    (1.0 = average log-probability per word, 0 = raw sum).
+
+    step(words [n], state) -> (log_probs [n, V], attention [n, R] or None, new state):
+        runs the decoder one word further for n beams at once. state is a tuple of tensors whose
+        first dimension is the beam; this function picks rows of them when beams are kept or copied.
+    state: the decoder's starting state for this image (first dimension 1).
+    Returns (ids [L] with the <eos> at the end if one was written, attention [L, R] or None).
+    """
+    device = state[0].device
+    words = torch.full((1,), BOS, dtype=torch.long, device=device)    # input word of each live beam
+    scores = torch.zeros(1, device=device)                            # sum of log-probabilities
+    sequences = torch.zeros(1, 0, dtype=torch.long, device=device)    # words written so far
+    alphas = None                                                     # attention so far [n, t, R]
+    finished = []                                                     # (normalized score, ids, attention)
+
+    for _ in range(max_len + 1):                                      # max_len words, then <eos>
+        log_probs, alpha, state = step(words, state)
+        vocab_size = log_probs.size(1)
+        # Score of every (beam, next word) pair, flattened: index = beam * vocab_size + word.
+        candidates = (scores.unsqueeze(1) + log_probs).flatten()
+        k = beam_size - len(finished)
+        scores, best = candidates.topk(k)
+        beam, words = best // vocab_size, best % vocab_size
+
+        # Keep the chosen beams (a beam can be copied several times, with different next words).
+        sequences = torch.cat([sequences[beam], words.unsqueeze(1)], dim=1)
+        state = tuple(s[beam] for s in state)
+        if alpha is not None:
+            new_alpha = alpha[beam].unsqueeze(1)
+            alphas = new_alpha if alphas is None else torch.cat([alphas[beam], new_alpha], dim=1)
+
+        done = words == EOS
+        for i in done.nonzero().flatten().tolist():
+            length = sequences.size(1)                                # words + the <eos>
+            finished.append((scores[i].item() / length ** length_penalty, sequences[i],
+                             None if alphas is None else alphas[i]))
+        if len(finished) == beam_size or done.all():
+            break
+        keep = ~done
+        words, scores, sequences = words[keep], scores[keep], sequences[keep]
+        state = tuple(s[keep] for s in state)
+        if alphas is not None:
+            alphas = alphas[keep]
+    else:
+        # max_len + 1 words and still no <eos>: the live beams count as finished as they are.
+        for i in range(len(sequences)):
+            finished.append((scores[i].item() / sequences.size(1) ** length_penalty, sequences[i],
+                             None if alphas is None else alphas[i]))
+
+    _, ids, attention = max(finished, key=lambda f: f[0])
+    return ids, attention
+
+
+def beam_search_batch(features, start, step, beam_size, max_len):
+    """Beam search image by image (simpler than searching a whole batch at once, and fast enough:
+    a caption is at most 26 steps). start(features [1, R, C]) -> the starting state of one image.
+    Returns (ids [B, L] padded with <pad>, attention [B, L, R] padded with 0, or None)."""
+    results = [beam_search(step, start(features[i:i + 1]), beam_size, max_len) for i in range(len(features))]
+    ids = pad_sequence([ids for ids, _ in results], batch_first=True, padding_value=PAD)
+    if results[0][1] is None:
+        return ids, None
+    return ids, pad_sequence([attention for _, attention in results], batch_first=True)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -116,10 +198,22 @@ class LSTMAttentionDecoder(nn.Module):
             return logits, torch.stack(all_alphas, dim=1)                          # [B, T, R]
         return logits
 
+    # Beam search reads the state as one tuple of tensors, the beam in the first dimension.
+    def beam_start(self, features):
+        features, projected, (h, c) = self.start(features)
+        return features, projected, h, c
+
+    def beam_step(self, words, state):
+        features, projected, h, c = state
+        logits, alpha, (h, c) = self.step(features, projected, words, (h, c))
+        return block_special_words(logits).log_softmax(dim=1), alpha, (features, projected, h, c)
+
     @torch.no_grad()
-    def generate(self, features, max_len, method="greedy", beam_size=1):
+    def generate(self, features, max_len, method="greedy", beam_size=3):
+        if method == "beam":
+            return beam_search_batch(features, self.beam_start, self.beam_step, beam_size, max_len)
         if method != "greedy":
-            raise NotImplementedError("beam search is added in Step 5")
+            raise ValueError(f"Unknown decoding method: {method}")
         features, projected, state = self.start(features)
         batch = features.size(0)
         words = torch.full((batch,), BOS, dtype=torch.long, device=features.device)
@@ -181,10 +275,23 @@ class TransformerCaptionDecoder(nn.Module):
     def forward(self, features, captions_in):
         return self.decode(self.encode_features(features), captions_in)
 
+    # For beam search the state is (memory, words so far): like greedy, the whole prefix is re-run each step.
+    def beam_start(self, features):
+        memory = self.encode_features(features)
+        return memory, torch.zeros(1, 0, dtype=torch.long, device=memory.device)
+
+    def beam_step(self, words, state):
+        memory, prefix = state
+        prefix = torch.cat([prefix, words.unsqueeze(1)], dim=1)                   # starts with <bos>
+        logits = self.decode(memory, prefix)[:, -1]
+        return block_special_words(logits).log_softmax(dim=1), None, (memory, prefix)
+
     @torch.no_grad()
-    def generate(self, features, max_len, method="greedy", beam_size=1):
+    def generate(self, features, max_len, method="greedy", beam_size=3):
+        if method == "beam":
+            return beam_search_batch(features, self.beam_start, self.beam_step, beam_size, max_len)
         if method != "greedy":
-            raise NotImplementedError("beam search is added in Step 5")
+            raise ValueError(f"Unknown decoding method: {method}")
         memory = self.encode_features(features)
         batch = memory.size(0)
         ids = torch.full((batch, 1), BOS, dtype=torch.long, device=memory.device)
@@ -230,3 +337,16 @@ def build_captioner(cfg, vocab_size=None, feature_dim=None):
             num_heads=model_cfg.get("num_heads", 8), ff_dim=model_cfg.get("ff_dim", 2048),
             dropout=dropout, max_positions=cfg["captions"]["max_len"] + 2)   # <bos> + max_len words + <eos>
     raise ValueError(f"Unknown decoder: {name}")
+
+
+def load_captioner(path, device):
+    """Rebuild a trained decoder from a checkpoint saved by train_model(). Returns (model, cfg).
+
+    The checkpoint holds only the decoder and its config; the encoder comes from
+    cfg["model"]["encoder_checkpoint"] (see load_frozen_encoder in feature_cache.py).
+    """
+    checkpoint = torch.load(path, map_location=device, weights_only=False)   # our own file: holds the config dict
+    cfg = checkpoint["config"]
+    model = build_captioner(cfg)
+    model.load_state_dict(checkpoint["model_state"])
+    return model.to(device).eval(), cfg

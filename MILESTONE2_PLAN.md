@@ -26,11 +26,11 @@ Step 1 Mohamed ────────┤                                      
 | 2 | Habiba | Colorization model and training | A | Mon 7 – Thu 10 Dec | ✅ Done | Sun 13 Dec |
 | 3 | Jana | Colorization evaluation, experiments, benchmark, predict | A | Fri 11 – Tue 15 Dec | ✅ Done | Mon 14 Dec |
 | 4 | Nouran | Caption decoders and training | B | Mon 7 – Thu 10 Dec | ✅ Done | Sun 13 Dec |
-| 5 | Abdallah | Caption decoding, evaluation, benchmark, predict | B | Fri 11 – Tue 15 Dec | 🔵 In progress | |
-| 6 | Mohamed | Integration: `demo` command, README, final report, fresh-clone check | Shared | Wed 16 – Thu 17 Dec | ⬜ Not started | |
+| 5 | Abdallah | Caption decoding, evaluation, benchmark, predict | B | Fri 11 – Tue 15 Dec | ✅ Done | Tue 15 Dec |
+| 6 | Mohamed | Integration: `demo` command, README, final report, fresh-clone check | Shared | Wed 16 – Thu 17 Dec | 🔵 In progress | |
 | – | Everyone | Demo video, rehearsal, LMS submission | – | Fri 18 Dec | ⬜ Not started | |
 
-**Baton is currently with:** Abdallah (Step 5, Track B). Track A is done; Mohamed (Step 6) starts when Step 5 is done.
+**Baton is currently with:** Mohamed (Step 6). Both tracks are done.
 
 ---
 
@@ -239,21 +239,21 @@ add captioning train command
 **Goal:** Add beam search, score both decoders with standard captioning metrics, explain them, benchmark against an open-source captioner, and add `predict`.
 
 ### Checklist
-- [ ] Beam search in `generate(features, max_len, method="beam", beam_size=k)` for both decoders, with length normalization.
-- [ ] `src/evaluation/caption_metrics.py`, scored against **all 10 reference captions** of each image:
+- [x] Beam search in `generate(features, max_len, method="beam", beam_size=k)` for both decoders, with length normalization.
+- [x] `src/evaluation/caption_metrics.py`, scored against **all 10 reference captions** of each image:
   - **BLEU-1 to BLEU-4** (n-gram precision), **METEOR** (matches with synonyms/stems), **ROUGE-L** (longest common subsequence), **CIDEr** (consensus with the references, weighted by TF-IDF; the main metric in captioning papers). Use `pycocoevalcap` so our numbers are comparable to published ones.
   - Two extra numbers: vocabulary actually used, and % of generated captions copied word-for-word from train (shows if the model just memorizes).
-- [ ] Add val BLEU-4 to `CaptioningTask` so early stopping can use it.
-- [ ] Results table on the test set: {LSTM-attention, Transformer} × {greedy, beam 3, beam 5}.
-- [ ] One experiment: the best decoder on **scratch CNN** features vs **ResNet-50** features (re-run Nouran's feature cache with the scratch checkpoint). How much does a better encoder help captioning?
-- [ ] Figures in `docs/figures/`:
+- [x] Add val BLEU-4 to `CaptioningTask` so early stopping can use it.
+- [x] Results table on the test set: {LSTM-attention, Transformer} × {greedy, beam 3, beam 5}.
+- [x] One experiment: the best decoder on **scratch CNN** features vs **ResNet-50** features (re-run Nouran's feature cache with the scratch checkpoint). How much does a better encoder help captioning?
+- [x] Figures in `docs/figures/`:
   - images with the generated caption next to 2–3 reference captions (good and bad cases)
   - attention maps of the LSTM decoder: one heatmap per generated word over the image (this is our captioning explainability, like Grad-CAM in Milestone 1)
-- [ ] Benchmark (`docs/benchmark.md`, captioning section): run BLIP-base zero-shot on the **same test images** with **the same metrics**, and cite any published CUB captioning scores you find. Explain the differences (BLIP is trained on millions of web images but never saw CUB's caption style, e.g. "this bird has a …").
-- [ ] `predict`: `python -m src.cli predict --task caption --image bird.jpg --checkpoint outputs/checkpoints/cap_lstm_attention_best.pt --beam 3` prints the caption (and with `--attention` saves the attention figure).
-- [ ] Pick the final captioning model and decoding method and write why.
-- [ ] Report notes: what each metric measures and what our scores mean, the experiment, the benchmark, and failures.
-- [ ] Update the progress tracker.
+- [x] Benchmark (`docs/benchmark.md`, captioning section): run BLIP-base zero-shot on the **same test images** with **the same metrics**, and cite any published CUB captioning scores you find. Explain the differences (BLIP is trained on millions of web images but never saw CUB's caption style, e.g. "this bird has a …").
+- [x] `predict`: `python -m src.cli predict --task caption --image bird.jpg --checkpoint outputs/checkpoints/cap_lstm_attention_best.pt --beam 3` prints the caption (and with `--attention` saves the attention figure).
+- [x] Pick the final captioning model and decoding method and write why.
+- [x] Report notes: what each metric measures and what our scores mean, the experiment, the benchmark, and failures.
+- [x] Update the progress tracker.
 
 ### Files
 `src/models/captioner.py`, `src/evaluation/caption_metrics.py`, `src/training/tasks.py`, `src/visualization/caption_plots.py`, `src/cli.py`, `docs/benchmark.md`, `docs/figures/`
@@ -360,8 +360,16 @@ add final report
   - `notebooks/04_colorization_eval_kaggle.ipynb` reruns everything on Kaggle (GPU T4, Internet on, a dataset with the two checkpoints) in about 50 min.
 
 ### Abdallah → Mohamed
-- Date:
+- Date: Tue 15 Dec
 - Notes:
+  - **Final captioning model:** `cap_lstm_attention_best.pt` (Nouran's LSTM with attention, on the Drive) with **beam 3**. Test, all 10 references: BLEU-4 0.677, METEOR 0.402, ROUGE-L 0.754, CIDEr 0.801. Why it was chosen is in the report notes (Step 5, final model).
+  - **Predict needs two checkpoints:** `python -m src.cli predict --task caption --image bird.jpg --checkpoint outputs/checkpoints/cap_lstm_attention_best.pt --beam 3 --attention` loads the decoder **and** the Milestone 1 encoder, `outputs/checkpoints/cls_resnet50_finetune_best.pt`, plus `configs/vocab.json`. It prints the caption and saves the attention maps to `outputs/predictions/<image>_<checkpoint>_attention.png`. No dataset needed.
+  - **For `demo`**, the core is in `predict_captioning` in `src/cli.py`: `load_captioner` → `load_frozen_encoder` → `encode_regions` → `generate_captions(..., "beam", 3)`. The encoder is the final classifier's checkpoint, so `demo` needs 3 files in total: classifier, colorizer, caption decoder.
+  - **Say this in the report and the video:** the beam 3 captions are mostly one template with the right colors ("this bird has wings that are … and has a … belly"); 99.6% of them exist word for word in train. `--beam 1` (greedy) gives more varied captions with lower scores. The report notes explain why, with numbers.
+  - **Experiment:** the same decoder on scratch-CNN features gets CIDEr 0.729 instead of 0.801. Its checkpoint, `cap_lstm_attention_scratch_best.pt`, is not needed for the demo.
+  - **Benchmark:** BLIP-base zero-shot gets CIDEr 0.037, mostly because it doesn't write in the CUB style. Published CUB scores are in `docs/benchmark.md`.
+  - **Other commands:** `analyze --task caption --checkpoint <ckpt>` and `benchmark --task caption`. METEOR needs Java; without it that one metric is skipped.
+  - Figures: `docs/figures/cap_*.png`. MLflow runs (`cap_lstm_attention_scratch`, `analyze_cap_*`, `benchmark_captioning`) are in `mlflow.db`. `notebooks/06_captioning_eval_kaggle.ipynb` reruns everything on Kaggle in about 45 min.
 
 ### Mohamed → Team (submission)
 - Date:

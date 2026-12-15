@@ -481,3 +481,133 @@ Why: the Milestone 1 fine-tuning taught the encoder to **tell species apart** (f
 ![Transformer: training curves](figures/cap_transformer.png)
 
 
+### Step 5 — Caption decoding, evaluation, experiment, benchmark and predict (Abdallah)
+
+**What I did**
+- **Beam search** for both decoders: `generate(features, max_len, method="beam", beam_size=k)` in `src/models/captioner.py`. One shared function, `beam_search()`, works for both: each decoder only gives it a `beam_step` (one word further for all beams at once) and a `beam_start`. Finished captions are compared by their average log-probability per word (length normalization). With `beam_size=1` it gives exactly the greedy captions (tested).
+- **Metrics** in `src/evaluation/caption_metrics.py`: BLEU-1 to BLEU-4, METEOR, ROUGE-L and CIDEr from `pycocoevalcap` (the official COCO caption evaluation code), every caption against **all 10 references** of its image. Plus three numbers of our own: vocabulary used, share of captions copied word for word from a train caption, and mean caption length. `score_captions(generated, references)` scores the captions of **any** captioner, ours or BLIP, with the same code.
+- **Val BLEU-4 during training:** `CaptioningTask` now writes greedy captions for all 600 val images every epoch and logs `val/bleu4` to MLflow. `train.monitor: bleu4` in a config picks the best epoch and stops early on it instead of the val loss (the default stays `loss`, so Step 4's runs are unchanged).
+- `analyze --task caption --checkpoint <ckpt>`: the test set with greedy, beam 3 and beam 5 (`metrics.json`), every generated caption next to a reference and its CIDEr (`captions.csv`), and figures: sample captions, the best and worst captions by CIDEr, and (LSTM) attention maps.
+- `predict --task caption --image bird.jpg --checkpoint <ckpt> --beam 3 [--attention]`: prints the caption; with `--attention` saves one heatmap per word. It needs the decoder checkpoint, the Milestone 1 encoder it was trained on and `configs/vocab.json`, not the dataset. The encoder and its preprocessing come from the same function as the feature cache (`load_frozen_encoder`), so a new photo is prepared exactly like the training images.
+- `benchmark --task caption`: BLIP-base zero-shot on the same test images (`src/models/external_captioners.py`).
+- Experiment config `configs/cap_lstm_attention_scratch.yaml`: the LSTM decoder on the scratch-CNN features.
+- Tests: 5 for beam search (format, beam 1 = greedy, and a toy decoder where greedy picks the wrong first word and beam search doesn't), 8 for the metrics on hand-written captions (`tests/test_caption_metrics.py`), 2 for val BLEU-4 and the experiment config.
+- `notebooks/06_captioning_eval_kaggle.ipynb` runs the GPU parts on Kaggle.
+
+**The metrics.** All of them compare the generated caption with the 10 human captions of the image; a caption that says what any of the 10 people said, in their words, scores well.
+
+| Metric | What it measures | Range |
+|---|---|---|
+| BLEU-n | Precision of word sequences: the share of the caption's 1-, 2-, 3-, 4-word sequences found in a reference, with a penalty for being shorter than the references. Computed over the whole test set (corpus BLEU). BLEU-4 is the usual one. | 0–1 |
+| METEOR | Matches words one to one with the best reference, also by stem ("wing" = "wings") and synonym; mixes precision and recall and penalizes scrambled word order. Runs the original METEOR 1.5 Java program. | 0–1 |
+| ROUGE-L | Longest common subsequence with the references (same order, gaps allowed): how much of the sentence structure matches. | 0–1 |
+| CIDEr(-D) | Consensus with the references, with every n-gram weighted by TF-IDF: phrases that every CUB caption has ("this bird has") count little, phrases specific to this image ("yellow crown") count a lot. The main metric of captioning papers. | 0–10 |
+| Vocabulary used | Different words in all generated test captions (our vocabulary has 1,191). Low = the model repeats the same few safe phrases. | |
+| Copied | Share of generated captions that are exactly a train caption. High = memorizing instead of describing. | 0–1 |
+
+- Words are split with our own `tokenize()` (lowercase, no punctuation), the same as the vocabulary, for the references and every captioner alike, instead of COCO's Java tokenizer.
+- CUB captions are very formulaic ("this bird has a … and a …"), so BLEU and ROUGE-L are high even for a vague caption. **CIDEr is the fairest single number**, because it gives little weight to phrases every caption has, but it can be fooled by templates too (see "How much do these scores mean?").
+
+**Results** (test set, 5,794 images, all 10 references)
+
+| Decoder | Decoding | BLEU-1 | BLEU-2 | BLEU-3 | BLEU-4 | METEOR | ROUGE-L | CIDEr | Words used | Different captions | Copied from train |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| LSTM + attention | greedy | 0.919 | 0.799 | 0.663 | 0.532 | 0.325 | 0.638 | 0.505 | 61 | 857 | 23% |
+| **LSTM + attention (final)** | **beam 3** | 0.922 | 0.840 | 0.756 | 0.677 | 0.402 | 0.754 | 0.801 | 45 | 117 | 99.6% |
+| LSTM + attention | beam 5 | 0.923 | 0.840 | 0.756 | 0.676 | 0.403 | 0.755 | **0.804** | 36 | 105 | 99.8% |
+| Transformer | greedy | 0.899 | 0.773 | 0.636 | 0.504 | 0.320 | 0.624 | 0.471 | 52 | 915 | 21% |
+| Transformer | beam 3 | 0.917 | 0.839 | 0.758 | **0.679** | 0.400 | 0.753 | 0.780 | 31 | 80 | 99.1% |
+| Transformer | beam 5 | 0.918 | 0.839 | 0.757 | 0.678 | 0.400 | 0.753 | 0.782 | 31 | 80 | 99.1% |
+
+- **Beam search scores higher than greedy** on every metric, for both decoders. Image by image, the LSTM's beam 3 caption has a higher CIDEr than its greedy caption on 66% of the test images, the same on 5% and a lower one on 29%.
+- **Beam 3 and beam 5 are the same** within 0.004 on every metric.
+- **The two decoders are close.** With beam 3 the LSTM is ahead on CIDEr (0.801 vs 0.780), the Transformer by 0.002 on BLEU-4.
+- **Time** for the whole test set on a Kaggle T4, with the features cached: greedy 2 s (LSTM) and 19 s (Transformer), beam 3 1.8 min and 5.3 min. The Transformer is slower because it rereads all the words so far at every step.
+
+**How much do these scores mean?** Beam search writes almost only captions that exist word for word in train: 87% of the LSTM's beam 3 captions contain "wings that are". The four most common ones ("this bird has wings that are brown / black / grey and has a white belly", "… black and has a yellow belly") cover 58% of the test set. So we scored some captions that don't come from a model, with the same `score_captions`:
+
+| Captions (test set, 10 references) | BLEU-4 | METEOR | CIDEr |
+|---|---|---|---|
+| The same sentence for every image: "this bird has wings that are brown and has a white belly" | 0.576 | 0.344 | 0.400 |
+| LSTM beam 3, captions shuffled between images | 0.538 | 0.329 | 0.316 |
+| LSTM greedy | 0.532 | 0.325 | 0.505 |
+| LSTM beam 3 | 0.677 | 0.402 | 0.801 |
+| A human caption (the 1st reference, scored against the other 9) | 0.232 | 0.270 | 0.229 |
+
+- **The model does look at the image:** giving each caption to a random image drops CIDEr from 0.801 to 0.316.
+- **But a large part of the score is the template.** One fixed sentence gets a higher BLEU-4 than our greedy captions, and a real human caption scores far below our model. A high score here means "sounds like the most common CUB caption and gets the colors right", not "describes the bird better than a person".
+
+The reason is in the references. The 10 captions of an image are two different sets: references 1–5 are free descriptions (0.1% contain "wings that are", and 2–11% appear more than once in the test captions), while references 6–10 are much more repetitive (15–24% and 29–33%). The dataset doesn't say why. Scored on each half separately:
+
+| CIDEr (test set) | References 1–5 | References 6–10 | All 10 |
+|---|---|---|---|
+| The same sentence for every image | 0.086 | 0.668 | 0.400 |
+| LSTM greedy | **0.441** | 0.557 | 0.505 |
+| LSTM beam 3 | 0.219 | **1.236** | 0.801 |
+| Transformer greedy | 0.425 | 0.503 | 0.471 |
+| Transformer beam 3 | 0.191 | 1.217 | 0.780 |
+
+**Beam search wins only because of the repetitive half. On the free descriptions, greedy is twice as good.** Beam search looks for the most *probable* sentence, and the most probable sentence is the template; the free descriptions are all different, so each of them has a low probability. The 600 val images show the same (LSTM, references 1–5: greedy 0.429, beam 3 0.236; references 6–10: 0.557 and 1.174).
+
+**Experiment: scratch CNN vs ResNet-50 features.** The same LSTM decoder, training settings and 30 epochs; only the frozen encoder changes.
+
+| Encoder (Milestone 1 accuracy) | Feature size | Val loss | Greedy BLEU-4 | Greedy CIDEr | Beam 3 BLEU-4 | Beam 3 METEOR | Beam 3 CIDEr | Different captions (greedy / beam 3) |
+|---|---|---|---|---|---|---|---|---|
+| Scratch CNN (40.2%) | 49 × 512 | 2.025 | 0.484 | 0.389 | 0.665 | 0.392 | 0.729 | 232 / 44 |
+| ResNet-50 fine-tuned (82.9%) | 49 × 2048 | **1.979** | **0.532** | **0.505** | **0.677** | **0.402** | **0.801** | **857 / 117** |
+
+**Answer: yes, the better encoder helps, but much less than in classification.** CIDEr improves by 0.12 with greedy and 0.07 with beam 3, and the captions are more varied. With beam 3 the two models write the *same* caption for 54% of the test images; ResNet-50 is better on 28% and worse on 18%. A CUB caption mostly needs the main colors of the wings, belly and crown, and even the scratch CNN sees those. Telling 200 species apart needs finer details, which is where ResNet-50 is twice as good.
+
+The run also logged val BLEU-4 every epoch. The val loss improved until the end (best epoch 29 of 30), while greedy val BLEU-4 went up and down between 0.46 and 0.51 from epoch 5 on. It is too noisy on 600 images to pick the best epoch, so we kept the val loss for that.
+
+![Training curves of the scratch-CNN experiment](figures/cap_lstm_attention_scratch.png)
+
+**Captions: good and bad cases** (LSTM, greedy and beam 3, with 3 of the 10 references)
+
+![Test birds with their captions](figures/cap_samples_lstm.png)
+
+![The 6 best captions by CIDEr](figures/cap_best_lstm.png)
+
+![The 6 worst captions by CIDEr](figures/cap_worst_lstm.png)
+
+- **Works:** birds with one or two strong colors, such as Blue Jay ("wings that are blue and has a white belly", CIDEr 4.57), Pileated Woodpecker ("wings that are black and has a red crown") and Scott Oriole ("wings that are black and has a yellow belly").
+- **Doesn't work:**
+  - What doesn't fit the template is lost: the Ringed Kingfisher's red-brown belly becomes "white", and the Green Kingfisher is described without any green.
+  - Greedy repeats itself: "this bird has a brown crown a white belly and a brown crown". 11% of its captions name the same body part twice; none of the beam 3 captions do.
+- **The metric is also wrong sometimes.** Five of the six worst captions (CIDEr 0.00) are all-black birds described as "wings that are black and has a thick bill". That is a fair description, but none of the people wrote it in those words.
+
+**Attention maps (explainability).** One heatmap per word: the 49 attention weights, stretched over the image.
+
+![Attention maps for a Blue Jay](figures/cap_attention_blue_jay.png)
+
+![Attention maps for a Brewer Blackbird](figures/cap_attention_blackbird.png)
+
+- The attention is on the right part for the words that describe the bird: "wings" and "blue" on the Blue Jay's wing, "white" on its breast and belly, "thick" and "bill" on the Blackbird's head.
+- For words that need no image ("and", "has", `<eos>`) it moves to the background. The decoder already knows those words from the sentence.
+- The maps are coarse: 7×7 regions, so one region covers 32×32 pixels. They show where the decoder looked, not proof of why it chose the word.
+
+**Benchmark.** BLIP-base, not trained on CUB, on the same test images with the same metrics: BLEU-4 0.078, METEOR 0.133, CIDEr 0.037. Its most common caption is "a small bird perched on a branch of a tree": it describes the scene, while CUB captions describe the bird's parts and colors. The only published CUB scores we found (Hendricks et al., ECCV 2016) use 5 references per image; against 5 references our greedy LSTM is at about their level. Details in `docs/benchmark.md`.
+
+**Final model and decoding: LSTM with attention (`cap_lstm_attention_best.pt`), beam 3.** Chosen on the 600 **val** images, not on the test set:
+
+| Val, 10 references | BLEU-4 | METEOR | CIDEr |
+|---|---|---|---|
+| LSTM greedy | 0.523 | 0.320 | 0.500 |
+| **LSTM beam 3** | 0.669 | 0.397 | 0.774 |
+| LSTM beam 5 | 0.673 | 0.401 | **0.781** |
+| Transformer greedy | 0.499 | 0.319 | 0.460 |
+| Transformer beam 3 | 0.678 | 0.398 | 0.762 |
+| Transformer beam 5 | **0.679** | 0.399 | 0.765 |
+
+- **LSTM over Transformer:** nearly a tie, but the LSTM has the better val CIDEr and val loss (1.979 vs 2.066), less than half the parameters (6.7M vs 14.9M), about a third of the decoding time, and it gives attention maps.
+- **Beam 3 over greedy:** better on every metric with all 10 references, which is the evaluation we fixed before starting, and no repeated phrases like "a brown crown … and a brown crown".
+- **Beam 3 over beam 5:** the difference (0.007 CIDEr on 600 images) is too small to matter, so we took the smaller beam.
+- **The price** is varied captions. For more detailed ones, use greedy: `predict --task caption ... --beam 1`.
+
+**Problems and limitations**
+- The captions follow a few templates (see above). Ideas to try next: train only on references 1–5, penalize very common captions during beam search, or sample the next word instead of taking the most probable one.
+- Every model had its best val loss at epoch 29 or 30 of 30, so a longer training might still help a little. The scratch run's curve is almost flat by then.
+- METEOR needs Java. Without it `score_captions` prints a message and skips METEOR.
+- The `Meteor` class of `pycocoevalcap` 1.2 has no `close()`; the Java program stops when the object is deleted.
+- On Kaggle the checkpoints dataset was not mounted at `/kaggle/input/<name>/`, so the notebook now searches for the `.pt` files.
+- In MLflow there are two `analyze_cap_lstm_attention_best` runs: the older one is the notebook's quick check on 50 images. Use the newer one.

@@ -9,6 +9,9 @@
     python -m src.cli analyze   --task colorization --checkpoint color_resnet50_imagenet_bins_best.pt --n-examples 8
     python -m src.cli analyze   --task colorization --checkpoint <model>.pt --compare <other>.pt   (side by side)
     python -m src.cli benchmark --task colorization --config configs/color_resnet50_unet.yaml
+    python -m src.cli predict   --task caption --image bird.jpg --checkpoint cap_lstm_attention_best.pt --beam 3 --attention
+    python -m src.cli analyze   --task caption --checkpoint cap_lstm_attention_best.pt
+    python -m src.cli benchmark --task caption --config configs/cap_lstm_attention.yaml
 
 Each task's commands are listed in TASKS (bottom of the file). Milestone 2 adds
 --task colorization and --task captioning (or its short name: caption).
@@ -31,21 +34,26 @@ from torchvision import transforms as T
 
 from src.data.captions import Vocabulary
 from src.data.color import rgb_to_lab
-from src.data.cub_dataset import CUBDataset
+from src.data.cub_dataset import CUBDataset, load_cub
 from src.data.dataloaders import build_color_dataloaders, build_dataloaders
 from src.data.transforms import denormalize, get_eval_transforms, get_mean_std
+from src.data.text import clean_captions
+from src.evaluation.caption_metrics import METRICS, generate_captions, score_captions
 from src.evaluation.color_metrics import evaluate_colorizer, gray_colorize, to_rgb
 from src.evaluation.metrics import evaluate, most_confused_pairs
-from src.models.captioner import build_captioner
+from src.models.captioner import build_captioner, load_captioner
 from src.models.classifier import build_model, load_checkpoint
 from src.models.colorizer import build_colorizer, load_colorizer
 from src.models.external_colorizers import load_zhang, zhang_colorize
-from src.models.feature_cache import build_caption_loaders
+from src.models.external_captioners import blip_captions, load_blip
+from src.models.feature_cache import (build_caption_loaders, encode_regions, ensure_features, get_split,
+                                      load_features, load_frozen_encoder)
 from src.training.tasks import CaptioningTask, ColorBinsTask, ColorizationTask
 from src.training.trainer import run_epoch, train_model, train_two_stage
 from src.training.tuning import grid_search, random_search
 from src.utils.config import get_device, load_config, set_seed
 from src.utils.tracking import log_file, log_folder, log_metrics, start_run
+from src.visualization.caption_plots import save_attention_figure, save_caption_examples
 from src.visualization.color_plots import plot_species_scores, save_color_comparison, save_color_grid
 from src.visualization.curves import plot_training_curves
 from src.visualization.eda_plots import run_eda
@@ -447,7 +455,8 @@ def train_captioning(args, cfg):
     train_cfg = cfg["train"]
     task = CaptioningTask(vocab, cfg["captions"]["max_len"],
                           label_smoothing=train_cfg.get("label_smoothing", 0.1),
-                          grad_clip=train_cfg.get("grad_clip", 5.0))
+                          grad_clip=train_cfg.get("grad_clip", 5.0),
+                          monitor=train_cfg.get("monitor", "loss"))     # "loss" or "bleu4"
 
     with start_run(cfg, run_name):
         history, checkpoint_path = train_model(model, train_loader, val_loader, cfg, run_name, task=task)
@@ -463,6 +472,179 @@ def train_captioning(args, cfg):
         print(f"Best val loss {best_loss:.3f} (perplexity {np.exp(best_loss):.1f}). Checkpoint: {checkpoint_path}")
 
 
+def decoding_name(beam_size):
+    """1 -> 'greedy', 3 -> 'beam3' (column and metric names)."""
+    return "greedy" if beam_size == 1 else f"beam{beam_size}"
+
+
+def crop_for_display(cfg):
+    """Resize + center crop like get_eval_transforms, without normalizing: the picture the encoder saw,
+    so the 7x7 attention regions line up with it."""
+    return T.Compose([T.Resize(cfg["data"]["augment"]["eval_resize"]), T.CenterCrop(cfg["data"]["image_size"])])
+
+
+def predict_captioning(args, cfg):
+    """Caption one photo. Needs the decoder checkpoint, the Milestone 1 encoder checkpoint it was trained
+    on (model.encoder_checkpoint in its config) and configs/vocab.json; not the dataset."""
+    device = get_device()
+    model, model_cfg = load_captioner(args.checkpoint, device)
+    vocab = Vocabulary.load(model_cfg["captions"]["vocab_path"])
+    encoder, transform = load_frozen_encoder(model_cfg, device)
+
+    image = Image.open(args.image).convert("RGB")
+    with torch.no_grad():
+        features = encode_regions(encoder, transform(image).unsqueeze(0).to(device))   # [1, 49, C]
+    method = "beam" if args.beam > 1 else "greedy"
+    [caption], [attention] = generate_captions(model, features, vocab, model_cfg["captions"]["max_len"], device,
+                                               method, args.beam, return_attention=True)
+    print(f"{args.image} ({decoding_name(args.beam)}): {caption}")
+
+    if args.attention:
+        if attention is None:
+            print("No attention figure: only the LSTM decoder has one attention map per word.")
+            return
+        shown = np.asarray(crop_for_display(model_cfg)(image)) / 255
+        path = os.path.join(cfg["output_dir"], "predictions",
+                            f"{file_stem(args.image)}_{file_stem(args.checkpoint)}_attention.png")
+        save_attention_figure(shown, caption, attention, path)
+        print(f"Saved the attention maps to {path}")
+
+
+def analyze_captioning(args, cfg):
+    """Test-set evaluation of one caption decoder with greedy decoding and beam search (3, 5 and --beam):
+    BLEU-1..4, METEOR, ROUGE-L, CIDEr, vocabulary used, copies of train captions; a table with every
+    caption, and figures (examples, best and worst by CIDEr, attention maps for the LSTM)."""
+    device = get_device()
+    model, model_cfg = load_captioner(args.checkpoint, device)
+    vocab = Vocabulary.load(model_cfg["captions"]["vocab_path"])
+    max_len = model_cfg["captions"]["max_len"]
+    model_name = file_stem(args.checkpoint)
+    out_dir = os.path.join(cfg["output_dir"], "analysis", model_name)
+    os.makedirs(out_dir, exist_ok=True)
+    class_names = load_class_names(cfg)
+
+    # The checkpoint's own config: the features of the encoder this decoder was trained on.
+    ensure_features(model_cfg)
+    test = load_features(model_cfg, "test")
+    train_captions = [c for captions in load_features(model_cfg, "train")["captions"] for c in captions]
+    n = min(args.limit or len(test["features"]), len(test["features"]))
+    features, references = test["features"][:n], test["captions"][:n]
+    hf_test = load_cub("test", model_cfg)                 # same order as the cached test features
+    table = pd.DataFrame({"species": [class_names[c] for c in list(hf_test["label"])[:n]],
+                          "reference": [refs[0] for refs in references]})
+
+    results = {}
+    for beam_size in sorted({1, 3, 5, args.beam}):
+        name = decoding_name(beam_size)
+        print(f"{model_name}: {name} on {n} test images...")
+        start = time.time()
+        generated = generate_captions(model, features, vocab, max_len, device,
+                                      "beam" if beam_size > 1 else "greedy", beam_size)
+        minutes = (time.time() - start) / 60
+        summary, per_image = score_captions(generated, references, train_captions)
+        results[name] = {**summary, "generate_minutes": minutes}
+        table[name] = generated
+        table[name + "_cider"] = per_image["cider"]
+        print("  " + "  ".join(f"{k} {v:.3f}" if isinstance(v, float) else f"{k} {v}"
+                               for k, v in summary.items() if v is not None))
+
+    table.to_csv(os.path.join(out_dir, "captions.csv"), index_label="test_index")
+    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+    report = {"model": model_name, "test_images": n, "test": results, "best_epoch": checkpoint["epoch"],
+              "val_loss": checkpoint["val_loss"], "val_bleu4": checkpoint.get("val_bleu4"),
+              "params_millions": sum(p.numel() for p in model.parameters()) / 1e6}
+    with open(os.path.join(out_dir, "metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=1)
+
+    # Figures, with the decoding chosen by --beam (and greedy next to it).
+    shown = decoding_name(args.beam)
+    names = ["greedy"] if shown == "greedy" else ["greedy", shown]
+    crop = crop_for_display(model_cfg)
+
+    def example_rows(indices):
+        images = [np.asarray(crop(hf_test[int(i)]["image"].convert("RGB"))) / 255 for i in indices]
+        rows = [{"label": table.species[i],
+                 "generated": [(m, table[m][i], f"CIDEr {table[m + '_cider'][i]:.2f}") for m in names],
+                 "references": references[i][:3]} for i in indices]
+        return images, rows
+
+    samples = np.linspace(0, n - 1, min(args.n_examples, n)).astype(int)     # spread over the species
+    order = table[shown + "_cider"].sort_values().index                       # lowest CIDEr first
+    k = min(args.n_examples, n)
+    for kind, indices in [("samples", samples), ("best", list(order[::-1][:k])), ("worst", list(order[:k]))]:
+        save_caption_examples(*example_rows(indices), os.path.join(out_dir, f"captions_{kind}.png"),
+                              title=f"{model_name}, {shown}: {kind}")
+
+    # Attention maps (LSTM only): two of the best and two of the worst captions.
+    if model_cfg["model"]["decoder"] == "lstm_attention":
+        picks = list(order[::-1][:2]) + list(order[:2])
+        captions, attentions = generate_captions(model, features[picks], vocab, max_len, device,
+                                                 "beam" if args.beam > 1 else "greedy", args.beam,
+                                                 return_attention=True)
+        for rank, (i, caption, attention) in enumerate(zip(picks, captions, attentions)):
+            kind = "best" if rank < 2 else "worst"
+            image = np.asarray(crop(hf_test[int(i)]["image"].convert("RGB"))) / 255
+            save_attention_figure(image, caption, attention,
+                                  os.path.join(out_dir, f"attention_{kind}_{rank % 2 + 1}.png"),
+                                  title=f"{table.species[i]}: {caption}")
+
+    with start_run(model_cfg, "analyze_" + model_name):
+        log_metrics({f"test/{name}/{metric}": value for name, summary in results.items()
+                     for metric, value in summary.items() if value is not None})
+        log_folder(out_dir)
+
+    print_caption_table(results)
+    print(f"Saved metrics.json, captions.csv and figures to {out_dir}")
+
+
+def benchmark_captioning(args, cfg):
+    """BLIP-base, zero-shot, on the same test images (same center crop) with the same metrics.
+    Our own models' numbers come from `analyze` (same references, same metric code)."""
+    device = get_device()
+    hf_test = load_cub("test", cfg)
+    n = min(args.limit or len(hf_test), len(hf_test))
+    references = [clean_captions(d) for d in list(hf_test["description"])[:n]]   # what the feature cache stores
+    hf_train, train_indices = get_split(cfg, "train")
+    descriptions = hf_train["description"]
+    train_captions = [c for i in train_indices for c in clean_captions(descriptions[i])]
+
+    model, processor = load_blip(device)
+    crop = crop_for_display(cfg)
+    generated = []
+    start = time.time()
+    batch_size = 32
+    for first in range(0, n, batch_size):
+        images = [crop(hf_test[i]["image"].convert("RGB")) for i in range(first, min(first + batch_size, n))]
+        generated += blip_captions(model, processor, images, device, beam_size=args.beam)
+        print(f"  BLIP: {len(generated)}/{n} images", end="\r")
+    minutes = (time.time() - start) / 60
+
+    summary, per_image = score_captions(generated, references, train_captions)
+    results = {f"blip_base_{decoding_name(args.beam)}": {**summary, "generate_minutes": minutes}}
+    out_dir = os.path.join(cfg["output_dir"], "benchmark")
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "captioning.json"), "w", encoding="utf-8") as f:
+        json.dump({"test_images": n, "results": results}, f, indent=1)
+    pd.DataFrame({"blip": generated, "cider": per_image["cider"], "reference": [r[0] for r in references]}
+                 ).to_csv(os.path.join(out_dir, "captioning_blip.csv"), index_label="test_index")
+
+    with start_run(cfg, "benchmark_captioning"):
+        log_metrics({f"{name}/{metric}": value for name, summary in results.items()
+                     for metric, value in summary.items() if value is not None})
+        log_folder(out_dir)
+    print_caption_table(results)
+    print(f"Saved captioning.json and captioning_blip.csv to {out_dir}")
+
+
+def print_caption_table(results):
+    """One line per decoding method (or model), in the order of the report tables."""
+    print(f"{'':<16}" + "".join(f"{m:>9}" for m in METRICS + ["vocab", "copied"]))
+    for name, s in results.items():
+        values = [s[m] for m in METRICS] + [s["vocab_used"], s.get("copied")]
+        print(f"{name:<16}" + "".join(f"{'-':>9}" if v is None else f"{v:>9.3f}" if isinstance(v, float)
+                                      else f"{v:>9}" for v in values))
+
+
 def not_implemented(args, cfg):
     print(f"'{args.command}' for '{args.task}' is not implemented yet (Milestone 2).")
 
@@ -474,7 +656,8 @@ TASKS = {
                        "predict": predict_classification, "analyze": analyze_classification},
     "colorization": {"train": train_colorization, "analyze": analyze_colorization,
                      "predict": predict_colorization, "benchmark": benchmark_colorization},
-    "captioning": {"train": train_captioning},       # Step 5 adds "predict" (and "benchmark")
+    "captioning": {"train": train_captioning, "predict": predict_captioning,
+                   "analyze": analyze_captioning, "benchmark": benchmark_captioning},
 }
 # Short names that mean the same task (the brief's example uses --task caption).
 ALIASES = {"caption": "captioning"}
@@ -500,10 +683,15 @@ def main():
     predict.add_argument("--image", required=True, help="path to an image")
     predict.add_argument("--checkpoint", required=True, help="path to a saved model (.pt)")
     predict.add_argument("--gradcam", action="store_true", help="also save a Grad-CAM heatmap")
+    predict.add_argument("--attention", action="store_true", help="captioning: also save the attention maps (LSTM)")
+    for sub in [predict, analyze, benchmark]:
+        sub.add_argument("--beam", type=int, default=3, help="captioning: beam size (1 = greedy decoding)")
     analyze.add_argument("--checkpoint", required=True, help="path to a saved model (.pt)")
     analyze.add_argument("--compare", help="a second checkpoint shown on the same images "
                          "(classification: Grad-CAM; colorization: side-by-side colors)")
     analyze.add_argument("--n-examples", type=int, default=6, help="how many correct and how many wrong images to show")
+    for sub in [analyze, benchmark]:
+        sub.add_argument("--limit", type=int, help="captioning: only the first N test images (quick check)")
 
     args = parser.parse_args()
     cfg = load_config(args.config)

@@ -89,3 +89,62 @@ SSIM and PSNR on images in [0, 1]; MAE on the 0–255 scale; colorfulness: Hasle
 **What this means.** PSNR, SSIM and MAE reward the safest colors, and colorfulness rewards the boldest; they rank ours, SIGGRAPH17 and ECCV16 in opposite orders. Our L1 model is the most *accurate* on birds, not the most *vivid*. Judging which one looks more natural would need people to compare them, as Zhang et al. did with their colorization "Turing test".
 
 **Our color-bins experiment confirms the loss is the cause.** The same U-Net retrained with ECCV16's loss (color bins, rare colors weighted up) reaches colorfulness 38.9, as vivid as the real photos and as ECCV16, and drops to 22.66 dB, between ECCV16 and SIGGRAPH17. With the same architecture and data, the loss alone moves a model from one end of the trade-off to the other (details in the report notes, Step 3).
+
+---
+
+# Benchmark: our captioner vs BLIP and published results on CUB-200-2011
+
+We use both options of section 5.11: we **run an open-source captioner ourselves** on our test set (`python -m src.cli benchmark --task caption`), and we cite the published CUB captioning scores we found.
+
+- **BLIP-base:** Li et al., *BLIP: Bootstrapping Language-Image Pre-training*, ICML 2022 (`Salesforce/blip-image-captioning-base`). A general captioner pretrained on image–text pairs from the web and fine-tuned on COCO captions. We use it zero-shot: no training on CUB.
+- **Hendricks et al.**, *Generating Visual Explanations*, ECCV 2016. An LSTM trained on CUB captions. Their "Description" model is the plain captioner, like ours; their full model is also told the species and is trained to mention what makes it different.
+
+## BLIP: is the comparison fair?
+
+| | Ours | BLIP-base |
+|---|---|---|
+| Test images | Official CUB test split, 5,794 images, resized to 256 and center-cropped to 224 | **Same images, same crop** (resized to BLIP's own input size) |
+| Decoding | Beam 3, at most 25 words | Beam 3, about the same limit |
+| Metrics | `score_captions`: all 10 references, same word splitting | **Same code** |
+| Training data | 5,389 CUB images with 10 captions each | Web image–text pairs, then COCO captions; never CUB |
+
+The images and the scoring are identical. The **style** is not: BLIP never saw how CUB captions are written, and these metrics compare words. So this measures "who writes like a CUB annotator", which favors us.
+
+## Results: BLIP
+
+| Model | BLEU-1 | BLEU-4 | METEOR | ROUGE-L | CIDEr | Words used | Different captions |
+|---|---|---|---|---|---|---|---|
+| BLIP-base, zero-shot | 0.444 | 0.078 | 0.133 | 0.326 | 0.037 | **319** | **1,439** |
+| One fixed sentence for every image | 0.874 | 0.576 | 0.344 | 0.706 | 0.400 | 11 | 1 |
+| LSTM + attention, greedy (ours) | 0.919 | 0.532 | 0.325 | 0.638 | 0.505 | 61 | 857 |
+| Transformer, beam 3 (ours) | 0.917 | **0.679** | 0.400 | 0.753 | 0.780 | 31 | 80 |
+| **LSTM + attention, beam 3 (ours, final)** | **0.922** | 0.677 | **0.402** | **0.754** | **0.801** | 45 | 117 |
+
+The fixed sentence is "this bird has wings that are brown and has a white belly".
+
+1. **Different task.** BLIP describes the scene: its most common caption is "a small bird perched on a branch of a tree" (718 images). The CUB captions describe the bird itself: wings, belly, bill, colors. So a BLIP caption can be right about the photo and still share few words with the references.
+2. **The gap is mostly style, not understanding.** Even one fixed CUB-style sentence beats BLIP on every metric. So these numbers don't show that our model sees better than BLIP; they show that it learned the CUB format.
+3. **BLIP is more varied:** 319 words and 1,439 different captions, against 45 and 117 for our final model.
+
+Fine-tuning BLIP on the CUB captions would be the fair way to compare the two models themselves; we didn't have the time for it.
+
+## Results: published scores
+
+| Model | References per image | METEOR | CIDEr |
+|---|---|---|---|
+| Hendricks et al., "Description" (Table 1) | 5 | 27.7 | 42.0 |
+| Hendricks et al., full "Explanation" model (Table 1) | 5 | 29.2 | 56.7 |
+| LSTM + attention, greedy (ours) | first 5 | 27.6 | 44.1 |
+| LSTM + attention, beam 3 (ours, final) | first 5 | 22.6 | 21.9 |
+| LSTM + attention, beam 3 (ours, final) | all 10 | 40.2 | 80.1 |
+
+Ours are multiplied by 100 here, which we assume is also the scale of the paper.
+
+**Only the rows with 5 references can be compared, and only roughly.** The paper reports 5 sentences per image, our dataset has 10, and more references always make a match easier. We scored our captions against the first 5, but we don't know whether those are the same 5. Their image features are also stronger (a compact bilinear network with 84% accuracy on CUB, ours 82.9%), and the paper doesn't say which metric code it uses.
+
+- Our **greedy** LSTM is at about the level of their plain description model.
+- Our **final** model (beam 3) is clearly below it with these 5 references. It wins only when the more repetitive references 6–10 are included (explained in the report notes, Step 5).
+
+**In short:** with all 10 references our captioner is far ahead of zero-shot BLIP, mainly because it learned the CUB style. Against the published CUB captioner, our greedy captions are about equal, and beam search trades detail for safe, common sentences.
+
+Links: BLIP https://arxiv.org/abs/2201.12086, Hendricks et al. https://arxiv.org/abs/1603.08507
