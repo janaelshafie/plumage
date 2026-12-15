@@ -6,7 +6,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from src.data.captions import BOS, EOS, PAD, Vocabulary, collate_captions
-from src.models.captioner import build_captioner
+from src.models.captioner import beam_search, build_captioner
 from src.models.feature_cache import CachedCaptionDataset
 from src.training.tasks import CaptioningTask
 from src.training.trainer import train_model
@@ -56,10 +56,66 @@ def test_generate_greedy(decoder, vocab):
         assert attention is None
 
 
-def test_beam_search_is_left_for_step_5(vocab):
-    model = build_captioner(make_cfg("transformer"), len(vocab), FEATURE_DIM).eval()
-    with pytest.raises(NotImplementedError):
-        model.generate(torch.randn(1, 49, FEATURE_DIM), max_len=5, method="beam", beam_size=3)
+@pytest.mark.parametrize("decoder", DECODERS)
+def test_beam_search_output(decoder, vocab):
+    """Same format as greedy: words, <eos>, then <pad>; the LSTM's attention sums to 1 over the regions."""
+    model = build_captioner(make_cfg(decoder), len(vocab), FEATURE_DIM).eval()
+    ids, attention = model.generate(torch.randn(3, 49, FEATURE_DIM), max_len=8, method="beam", beam_size=3)
+    assert ids.shape[0] == 3 and 1 <= ids.shape[1] <= 9
+    assert not (ids == BOS).any()
+    for row in ids.tolist():
+        if EOS in row:
+            assert all(i == PAD for i in row[row.index(EOS) + 1:])
+    if decoder == "lstm_attention":
+        assert attention.shape == (3, ids.shape[1], 49)
+        real = ids != PAD                                          # padded steps have no attention
+        assert torch.allclose(attention.sum(dim=2)[real], torch.ones(int(real.sum())), atol=1e-4)
+    else:
+        assert attention is None
+
+
+@pytest.mark.parametrize("decoder", DECODERS)
+def test_beam_size_1_is_greedy(decoder, vocab):
+    """With one beam, beam search keeps only the best word at every step: exactly greedy decoding."""
+    torch.manual_seed(0)
+    model = build_captioner(make_cfg(decoder), len(vocab), FEATURE_DIM).eval()
+    features = torch.randn(4, 49, FEATURE_DIM)
+    greedy, _ = model.generate(features, max_len=8)
+    beam, _ = model.generate(features, max_len=8, method="beam", beam_size=1)
+    assert torch.equal(greedy, beam)
+
+
+def test_beam_search_finds_what_greedy_misses():
+    """Toy decoder over the words {<eos>, A, B}, with fixed probabilities:
+         step 1: A 0.6, B 0.4
+         after A: A 0.4, B 0.3, <eos> 0.3 (unsure)       after B: <eos> 0.9 (sure)
+    Greedy takes A (0.6) and ends with a worse caption. Beam search (2 beams) keeps B and finds
+    "B <eos>": 0.4 x 0.9 = 0.36, better than any caption that starts with A."""
+    A, B = 4, 5
+    def probs(**p):
+        row = torch.full((6,), 1e-9)
+        for word, value in p.items():
+            row[{"A": A, "B": B, "eos": EOS}[word]] = value
+        return row.log()
+
+    def step(words, state):
+        (prefix,) = state
+        prefix = torch.cat([prefix, words.unsqueeze(1)], dim=1)
+        rows = []
+        for seq in prefix.tolist():
+            if len(seq) == 1:
+                rows.append(probs(A=0.6, B=0.4))
+            elif seq[1] == A:
+                rows.append(probs(A=0.4, B=0.3, eos=0.3))
+            else:
+                rows.append(probs(eos=0.9, A=0.1))
+        return torch.stack(rows), None, (prefix,)
+
+    start = (torch.zeros(1, 0, dtype=torch.long),)
+    greedy, _ = beam_search(step, start, beam_size=1, max_len=3, length_penalty=0)
+    beam, _ = beam_search(step, start, beam_size=2, max_len=3, length_penalty=0)
+    assert greedy[0].item() == A
+    assert beam.tolist() == [B, EOS]
 
 
 @pytest.mark.parametrize("decoder", DECODERS)
