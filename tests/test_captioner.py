@@ -193,3 +193,15 @@ def test_caption_configs_load():
         assert cfg["model"]["decoder"] == decoder and cfg["model"]["freeze_encoder"] is True
         assert cfg["tracking"]["experiment"] == "plumage-milestone2"
         assert build_captioner(cfg, vocab_size=100, feature_dim=2048) is not None
+
+
+def test_scratch_features_experiment_config():
+    """Same decoder and training as the ResNet-50 run; only the encoder (and so the cache file) changes."""
+    from src.models.feature_cache import feature_path
+    resnet = load_config("configs/cap_lstm_attention.yaml")
+    scratch = load_config("configs/cap_lstm_attention_scratch.yaml")
+    assert scratch["model"]["encoder"] == "scratch_cnn" and scratch["model"]["decoder"] == "lstm_attention"
+    assert scratch["train"] == resnet["train"]
+    assert feature_path(scratch, "train") != feature_path(resnet, "train")
+    model = build_captioner(scratch, vocab_size=100)
+    assert model(torch.randn(2, 49, 512), torch.randint(4, 100, (2, 5))).shape == (2, 5, 100)

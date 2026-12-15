@@ -1,0 +1,11 @@
+# Captioning experiment (Milestone 2, Step 5): does a better encoder give better captions?
+# The same LSTM + attention decoder and training as cap_lstm_attention.yaml (the decoder with the lower
+# val loss in Step 4), but on the features of our Milestone 1 SCRATCH CNN (40% species accuracy)
+# instead of the fine-tuned ResNet-50 (83%). Only the encoder changes.
+# Its features are 7x7 = 49 regions x 512 (ResNet-50: x 2048) and are cached under their own name,
+# outputs/features/scratch_cnn-baseline_best_<split>.pt, so nothing is overwritten.
+base: cap_lstm_attention.yaml
+
+model:
+  encoder: scratch_cnn
+  encoder_checkpoint: outputs/checkpoints/scratch_cnn-baseline_best.pt
