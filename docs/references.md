@@ -19,6 +19,15 @@ Papers, datasets, models and tools used in Milestone 1. This list is section 13 
 - Z. Li, Y. Yang, X. Liu, F. Zhou, S. Wen, W. Xu. *Dynamic Computational Time for Visual Attention* (DT-RAM). arXiv 2017. Gives ResNet-50 at 81.5% (224 px) and 84.5% (448 px), Tables 3 and 5. https://arxiv.org/abs/1703.10332 (tables readable at https://ar5iv.labs.arxiv.org/html/1703.10332)
 - Z. Yang, T. Luo, D. Wang, Z. Hu, J. Gao, L. Wang. *Learning to Navigate for Fine-grained Classification* (NTS-Net). ECCV 2018. 87.5%, with a ResNet-50 baseline at 84.5%. https://arxiv.org/abs/1809.00287, https://openaccess.thecvf.com/content_ECCV_2018/html/Ze_Yang_Learning_to_Navigate_ECCV_2018_paper.html
 - T. Xie, X. Cheng, X. Wang, M. Liu, J. Deng, T. Zhou, M. Liu. *Cut-Thumbnail: A Novel Data Augmentation for Convolutional Neural Network.* ACM MM 2021. ResNet-50 at 85.31 ± 0.21% (448 px), Table 6. https://arxiv.org/abs/2103.05342
+- J. Li, D. Li, C. Xiong, S. Hoi. *BLIP: Bootstrapping Language-Image Pre-training for Unified Vision-Language Understanding and Generation.* ICML 2022. The open-source captioner we ran on our test set. https://arxiv.org/abs/2201.12086, weights: https://huggingface.co/Salesforce/blip-image-captioning-base
+- L. A. Hendricks, Z. Akata, M. Rohrbach, J. Donahue, B. Schiele, T. Darrell. *Generating Visual Explanations.* ECCV 2016. CUB captioning scores, Table 1. https://arxiv.org/abs/1603.08507
+
+## Captioning metrics
+- K. Papineni, S. Roukos, T. Ward, W.-J. Zhu. *BLEU: a Method for Automatic Evaluation of Machine Translation.* ACL 2002. https://aclanthology.org/P02-1040
+- M. Denkowski, A. Lavie. *Meteor Universal: Language Specific Translation Evaluation for Any Target Language.* WMT 2014. https://aclanthology.org/W14-3348
+- C.-Y. Lin. *ROUGE: A Package for Automatic Evaluation of Summaries.* 2004. https://aclanthology.org/W04-1013
+- R. Vedantam, C. L. Zitnick, D. Parikh. *CIDEr: Consensus-based Image Description Evaluation.* CVPR 2015. https://arxiv.org/abs/1411.5726
+- `pycocoevalcap` (the COCO caption evaluation code): https://github.com/salaniz/pycocoevalcap
 
 ## Tools
 - PyTorch and torchvision: https://pytorch.org
