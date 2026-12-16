@@ -289,11 +289,11 @@ Each decoder level: bilinear upsample ×2, concatenate the skip, then two Conv3�
 | ResNet-50 U-Net | 32.5M | 20 | 0.0625 | 0.0650 | 24 min | `color_resnet50_unet` (1db8e06c) |
 | Scratch-CNN U-Net | 7.9M | 20 | 0.0696 | 0.0724 | 23 min | `color_scratch_unet` (839e701c) |
 
-L1 is on ab scaled to [-1, 1], so a test L1 of 0.065 is an average error of about 8 ab units (out of roughly -128..127) per pixel and channel. The ResNet-50 encoder is better on val and test (about 10% lower L1): the encoder that is better at recognizing species is also better at guessing colors. The two take almost the same time, because the data loading (RGB → Lab on the CPU) is the slow part, not the network.
+L1 is on ab scaled to [-1, 1], so a test L1 of 0.065 is an average error of about 8 ab units (out of roughly -128..127) per pixel and channel. The ResNet-50 encoder is better on val and test (about 10% lower L1): the encoder that is better at recognizing species is also better at guessing colors. The two take almost the same time. We think the data loading (RGB → Lab on the CPU) is the slow part and not the network, but we did not measure it.
 
 Checkpoints: [ResNet-50 U-Net](https://drive.google.com/file/d/1zUel7qEtuaiP1T7yN8uCZOfK8GFJbdjW/view?usp=drive_link), [scratch-CNN U-Net](https://drive.google.com/file/d/1dHq0F8usTXhEXbRVWZlNCXggSmD58Iso/view?usp=drive_link).
 
-**What the val predictions look like** (epoch 20, ResNet-50 U-Net)
+**What the val predictions look like** (epoch 20; the last grid shown by the notebook, which is most likely the scratch-CNN U-Net and not the ResNet-50 one. The measured comparison of both models is in Step 3.)
 - Works: water and sky become blue, the white albatrosses stay white with a slightly warm tone, dark birds stay dark, colors stay inside the bird's outline (the skip connections do their job).
 - Doesn't work: colors are **muted**. Brown albatrosses come out almost grey with a slight brown tint; green grass comes out brown; the pink-orange bill of a Laysan Albatross stays grey. In one image the model paints a blue sky that is grey in the real photo. This is the "safe colors" problem from Zhang et al.: L1 is less greyish than L2, but when a region could be several colors the model still picks something in between. Step 3's colorfulness score will measure how much less colorful our outputs are than the real photos.
 

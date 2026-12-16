@@ -1,6 +1,6 @@
 # References
 
-Papers, datasets, models and tools used in Milestone 1. This list is section 13 of the report.
+Papers, datasets, models and tools used in Milestones 1 and 2. This list is section 13 of the report.
 
 ## Dataset
 - C. Wah, S. Branson, P. Welinder, P. Perona, S. Belongie. *The Caltech-UCSD Birds-200-2011 Dataset.* Caltech Technical Report CNS-TR-2011-001, 2011. https://www.vision.caltech.edu/datasets/cub_200_2011/
@@ -14,6 +14,14 @@ Papers, datasets, models and tools used in Milestone 1. This list is section 13 
 - I. Loshchilov, F. Hutter. *Decoupled Weight Decay Regularization* (AdamW). ICLR 2019. https://arxiv.org/abs/1711.05101
 - I. Loshchilov, F. Hutter. *SGDR: Stochastic Gradient Descent with Warm Restarts* (cosine learning-rate schedule). ICLR 2017. https://arxiv.org/abs/1608.03983
 - J. Bergstra, Y. Bengio. *Random Search for Hyper-Parameter Optimization.* JMLR 2012. https://www.jmlr.org/papers/v13/bergstra12a.html
+
+## Colorization and captioning models
+- O. Ronneberger, P. Fischer, T. Brox. *U-Net: Convolutional Networks for Biomedical Image Segmentation.* MICCAI 2015. https://arxiv.org/abs/1505.04597
+- R. Zhang, P. Isola, A. A. Efros. *Colorful Image Colorization.* ECCV 2016. https://arxiv.org/abs/1603.08511, code and weights: https://github.com/richzhang/colorization
+- R. Zhang, J.-Y. Zhu, P. Isola, X. Geng, A. S. Lin, T. Yu, A. A. Efros. *Real-Time User-Guided Image Colorization with Learned Deep Priors.* SIGGRAPH 2017. https://arxiv.org/abs/1705.02999
+- D. Hasler, S. Süsstrunk. *Measuring Colorfulness in Natural Images.* SPIE 5007, 2003.
+- K. Xu et al. *Show, Attend and Tell: Neural Image Caption Generation with Visual Attention.* ICML 2015. https://arxiv.org/abs/1502.03044
+- A. Vaswani et al. *Attention Is All You Need.* NeurIPS 2017. https://arxiv.org/abs/1706.03762
 
 ## Benchmark papers (see `docs/benchmark.md`)
 - Z. Li, Y. Yang, X. Liu, F. Zhou, S. Wen, W. Xu. *Dynamic Computational Time for Visual Attention* (DT-RAM). arXiv 2017. Gives ResNet-50 at 81.5% (224 px) and 84.5% (448 px), Tables 3 and 5. https://arxiv.org/abs/1703.10332 (tables readable at https://ar5iv.labs.arxiv.org/html/1703.10332)
