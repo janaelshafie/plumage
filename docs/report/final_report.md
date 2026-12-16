@@ -276,7 +276,7 @@ Both methods gave almost the same result in the same time. With only 2 settings 
 2. The trials with learning rates between 1.35e-4 and 3e-4 were all between 78.2% and 79.7%. On 600 images, 1 point is only 6 images, so this is mostly noise.
 3. Our first learning rate (1e-4) was already good.
 
-We did not run a search for colorization or captioning, because tuning was optional in Milestone 2. There we used our time to compare encoders, losses, decoders and decoding methods instead.
+We did not run a search for colorization or captioning, because tuning was optional in Milestone 2. There we compared encoders, losses, decoders and decoding methods instead.
 
 # Experiment Tracking
 
@@ -290,7 +290,7 @@ We used **MLflow**. Each run saves its full config, the loss and metrics of ever
 
 !fig[mlcap] mlflow_cap_scratch.png 66 :: Captioning: the LSTM on scratch-CNN features. Val loss goes down smoothly, but val BLEU-4 jumps around, so we used the val loss to choose the best epoch.
 
-**What is missing.** We trained on different Kaggle and Colab accounts, and each one had its own MLflow database. The database in our repository has the runs shown here. It does not have the ResNet-50 classification and tuning runs, the first two U-Nets, or the two main caption decoders. For those we have the saved curves, checkpoints and numbers in this report. Next time we would use one shared tracking server from the first day.
+**What is missing.** We trained on Kaggle and Colab, and not every run ended up in the MLflow database of our repository. It has the runs shown here. It does not have the ResNet-50 classification and tuning runs, the first two U-Nets, or the two main caption decoders. For those we have the saved curves, checkpoints and numbers in this report. Next time we would use one shared tracking server from the first day.
 
 # Evaluation
 
