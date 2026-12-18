@@ -4,8 +4,6 @@ CSE 485 / 488 project on the **CUB-200-2011** bird dataset (200 species, ~11.8k 
 - **Milestone 1:** data analysis (EDA) and bird species classification, with a CNN trained from scratch, a fine-tuned ResNet-50, hyperparameter tuning and Grad-CAM.
 - **Milestone 2:** image colorization (U-Net) and image captioning (LSTM with attention, Transformer).
 
-The final report is [Team_03_Report_Final.pdf](Team_03_Report_Final.pdf). The team plans are in [MILESTONE1_PLAN.md](MILESTONE1_PLAN.md) and [MILESTONE2_PLAN.md](MILESTONE2_PLAN.md).
-
 ![Grad-CAM: scratch CNN vs ResNet-50](docs/figures/gradcam_scratch_vs_resnet50.png)
 *Grad-CAM on test images. Left: input. Middle: the scratch CNN. Right: the fine-tuned ResNet-50, which looks at the bird instead of the background.*
 
@@ -36,7 +34,7 @@ The final report is [Team_03_Report_Final.pdf](Team_03_Report_Final.pdf). The te
 | **LSTM with attention (final)** | `configs/cap_lstm_attention.yaml` | 0.677 | **0.801** |
 | Transformer | `configs/cap_transformer.yaml` | **0.679** | 0.780 |
 
-The comparison with published results is in [docs/benchmark.md](docs/benchmark.md), and the full notes are in [docs/report_notes.md](docs/report_notes.md).
+The comparison with published results is in [docs/benchmark.md](docs/benchmark.md).
 
 ## Setup
 
@@ -143,7 +141,7 @@ The val images are saved in `configs/splits/val_indices.json` so everyone uses t
 ```
 configs/      settings for each run (YAML), the val split and the 200 species names
 notebooks/    experiments only
-docs/         report notes, benchmark, references, figures
+docs/         benchmark, references, figures
 src/
   cli.py          all commands start here
   data/           dataset, split, transforms, caption cleaning
